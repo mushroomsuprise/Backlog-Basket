@@ -1,0 +1,229 @@
+import { firebaseConfigured, pushCompletion, pushState, type SyncStatus } from "./firebase";
+import { advanceGoal, blockReason, goalProgress, newId, undoGoal, withinLastWeek } from "./logic";
+import { readData, writeData } from "./persist";
+import { emptyData, SLOT_COUNT, type AppData, type Category, type Game, type Goal } from "./types";
+
+const SYNC_DELAY_MS = 1200;
+
+/** Fills in fields added after a user's data was first saved. */
+function normalize(raw: Partial<AppData> | null): AppData {
+  const base = emptyData();
+  if (!raw) return base;
+  const data: AppData = { ...base, ...raw, version: 1 };
+  data.games = Array.isArray(raw.games) ? raw.games : [];
+  data.outbox = Array.isArray(raw.outbox) ? raw.outbox : [];
+  const active = Array.isArray(raw.active) ? raw.active.slice(0, SLOT_COUNT) : [];
+  while (active.length < SLOT_COUNT) active.push(null);
+  const ids = new Set(data.games.map((g) => g.id));
+  data.active = active.map((id) => (id && ids.has(id) ? id : null));
+  return data;
+}
+
+class AppStore {
+  data = $state<AppData>(emptyData());
+  loaded = $state(false);
+  syncStatus = $state<SyncStatus>(firebaseConfigured ? "connecting" : "local");
+  syncError = $state<string | null>(null);
+  /** Slot that was just emptied by completing a game, for the celebration card. */
+  lastCompleted = $state<{ slot: number; title: string } | null>(null);
+
+  #syncTimer: ReturnType<typeof setTimeout> | null = null;
+  #syncing = false;
+  #syncAgain = false;
+
+  /* ---------- derived ---------- */
+
+  get games(): Game[] {
+    return this.data.games;
+  }
+  get openGames(): Game[] {
+    return this.data.games.filter((g) => g.completedAt === null);
+  }
+  get completedGames(): Game[] {
+    return this.data.games
+      .filter((g) => g.completedAt !== null)
+      .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
+  }
+  get slots(): (Game | null)[] {
+    return this.data.active.map((id) => (id ? (this.byId(id) ?? null) : null));
+  }
+  get activeGames(): Game[] {
+    return this.slots.filter((g): g is Game => g !== null);
+  }
+  get stats() {
+    const open = this.openGames;
+    const done = this.completedGames;
+    const progresses = this.activeGames.map((g) => goalProgress(g.goal)).filter((p) => p !== null);
+    return {
+      inBasket: open.length,
+      low: open.filter((g) => g.category === "low").length,
+      high: open.filter((g) => g.category === "high").length,
+      completed: done.length,
+      completedThisWeek: done.filter((g) => withinLastWeek(g.completedAt)).length,
+      avgProgress: progresses.length
+        ? Math.round(progresses.reduce((sum, p) => sum + p.percent, 0) / progresses.length)
+        : 0,
+      withGoals: progresses.length,
+    };
+  }
+
+  byId(id: string): Game | undefined {
+    return this.data.games.find((g) => g.id === id);
+  }
+  isActive(id: string): boolean {
+    return this.data.active.includes(id);
+  }
+
+  /** Games that may go into `slot` without breaking the max-per-category rule. */
+  candidatesFor(slot: number): Game[] {
+    const others = this.slots.filter((g, i): g is Game => g !== null && i !== slot);
+    return this.openGames.filter((g) => !this.isActive(g.id) && blockReason(others, g) === null);
+  }
+
+  /* ---------- lifecycle ---------- */
+
+  async load(): Promise<void> {
+    this.data = normalize(await readData());
+    this.loaded = true;
+    if (firebaseConfigured) {
+      window.addEventListener("online", () => this.scheduleSync(0));
+      window.addEventListener("offline", () => (this.syncStatus = "offline"));
+      if (this.data.setupComplete) this.scheduleSync(0);
+    }
+  }
+
+  /** Persist locally right away, then sync to Firebase shortly after. */
+  private commit(): void {
+    void writeData($state.snapshot(this.data) as AppData);
+    if (this.data.setupComplete) this.scheduleSync();
+  }
+
+  private scheduleSync(delay = SYNC_DELAY_MS): void {
+    if (!firebaseConfigured) return;
+    if (this.#syncTimer) clearTimeout(this.#syncTimer);
+    this.#syncTimer = setTimeout(() => void this.sync(), delay);
+  }
+
+  private async sync(): Promise<void> {
+    if (this.#syncing) {
+      this.#syncAgain = true;
+      return;
+    }
+    if (!navigator.onLine) {
+      this.syncStatus = "offline";
+      return;
+    }
+    this.#syncing = true;
+    this.syncStatus = "syncing";
+    try {
+      const snapshot = $state.snapshot(this.data) as AppData;
+      await pushState(snapshot);
+      for (const id of snapshot.outbox) {
+        const game = snapshot.games.find((g) => g.id === id);
+        if (game) await pushCompletion(snapshot, game);
+        this.data.outbox = this.data.outbox.filter((x) => x !== id);
+      }
+      if (snapshot.outbox.length) void writeData($state.snapshot(this.data) as AppData);
+      this.syncStatus = "synced";
+      this.syncError = null;
+    } catch (e) {
+      console.error("Firebase sync failed", e);
+      this.syncStatus = navigator.onLine ? "error" : "offline";
+      this.syncError = e instanceof Error ? e.message : String(e);
+      // Back off and retry; local data is already safe on disk.
+      this.scheduleSync(30_000);
+    } finally {
+      this.#syncing = false;
+      if (this.#syncAgain) {
+        this.#syncAgain = false;
+        this.scheduleSync(0);
+      }
+    }
+  }
+
+  /* ---------- basket ---------- */
+
+  /** Returns an error message, or null when the game was added. */
+  addGame(title: string, category: Category): string | null {
+    const t = title.trim().replace(/\s+/g, " ");
+    if (!t) return "Enter a game name.";
+    if (t.length > 120) return "That name is too long.";
+    const dupe = this.openGames.find((g) => g.title.toLowerCase() === t.toLowerCase());
+    if (dupe) return `"${dupe.title}" is already in your basket.`;
+    this.data.games.push({
+      id: newId(),
+      title: t,
+      category,
+      addedAt: Date.now(),
+      goal: null,
+      completedAt: null,
+    });
+    this.commit();
+    return null;
+  }
+
+  removeGame(id: string): void {
+    if (this.isActive(id)) return;
+    this.data.games = this.data.games.filter((g) => g.id !== id);
+    this.data.outbox = this.data.outbox.filter((x) => x !== id);
+    this.commit();
+  }
+
+  /* ---------- setup ---------- */
+
+  finishSetup(pickedIds: string[], twitchUsername: string): void {
+    this.data.active = Array.from({ length: SLOT_COUNT }, (_, i) => pickedIds[i] ?? null);
+    this.data.twitchUsername = twitchUsername;
+    this.data.setupComplete = true;
+    this.commit();
+  }
+
+  setTwitchUsername(name: string): void {
+    this.data.twitchUsername = name;
+    this.commit();
+  }
+
+  /* ---------- goals ---------- */
+
+  saveGoal(gameId: string, goal: Goal | null): void {
+    const game = this.byId(gameId);
+    if (!game) return;
+    game.goal = goal;
+    this.commit();
+  }
+
+  advance(gameId: string): void {
+    const game = this.byId(gameId);
+    if (!game?.goal) return;
+    advanceGoal(game.goal);
+    this.commit();
+  }
+
+  undo(gameId: string): void {
+    const game = this.byId(gameId);
+    if (!game?.goal) return;
+    undoGoal(game.goal);
+    this.commit();
+  }
+
+  /* ---------- slots ---------- */
+
+  putInSlot(slot: number, gameId: string): void {
+    if (!this.candidatesFor(slot).some((g) => g.id === gameId)) return;
+    this.data.active[slot] = gameId;
+    if (this.lastCompleted?.slot === slot) this.lastCompleted = null;
+    this.commit();
+  }
+
+  complete(slot: number): void {
+    const game = this.slots[slot];
+    if (!game) return;
+    game.completedAt = Date.now();
+    this.data.active[slot] = null;
+    if (!this.data.outbox.includes(game.id)) this.data.outbox.push(game.id);
+    this.lastCompleted = { slot, title: game.title };
+    this.commit();
+  }
+}
+
+export const app = new AppStore();
