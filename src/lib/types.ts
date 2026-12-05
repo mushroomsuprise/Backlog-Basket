@@ -36,8 +36,10 @@ export interface AppData {
   games: Game[];
   /** Exactly SLOT_COUNT entries: a game id, or null for an empty slot. */
   active: (string | null)[];
-  /** Ids of completed games whose Firebase completion record is not yet confirmed. */
+  /** Ids of completed games whose cloud completion record is not yet confirmed. */
   outbox: string[];
+  /** The user confirmed they saved their recovery code (hides the reminder). */
+  codeSaved: boolean;
 }
 
 export const SLOT_COUNT = 3;
@@ -56,5 +58,6 @@ export function emptyData(): AppData {
     games: [],
     active: Array(SLOT_COUNT).fill(null),
     outbox: [],
+    codeSaved: false,
   };
 }

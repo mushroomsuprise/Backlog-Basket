@@ -1,8 +1,10 @@
 <script lang="ts">
   import { cleanTwitchInput, isValidTwitch } from "../../lib/logic";
   import { app } from "../../lib/store.svelte";
+  import { syncConfigured } from "../../lib/sync";
   import { SLOT_COUNT } from "../../lib/types";
   import Icon from "../Icon.svelte";
+  import RestoreSheet from "../panel/RestoreSheet.svelte";
   import FillBasket from "./FillBasket.svelte";
   import PickThree from "./PickThree.svelte";
   import TwitchStep from "./TwitchStep.svelte";
@@ -12,6 +14,7 @@
   let step = $state(app.games.length ? 1 : 0);
   let picks = $state<string[]>([]);
   let twitch = $state(app.data.twitchUsername);
+  let restoring = $state(false);
 
   // Drop picks for games removed after going back a step.
   const validPicks = $derived(picks.filter((id) => app.byId(id)));
@@ -57,6 +60,8 @@
   <div class="footer">
     {#if step > 0}
       <button class="btn ghost" onclick={() => (step -= 1)}>Back</button>
+    {:else if syncConfigured}
+      <button class="btn ghost" onclick={() => (restoring = true)}><Icon name="key" />I have a recovery code</button>
     {:else}
       <span></span>
     {/if}
@@ -65,6 +70,10 @@
     </button>
   </div>
 </div>
+
+{#if restoring}
+  <RestoreSheet onclose={() => (restoring = false)} replacing={app.games.length > 0} />
+{/if}
 
 <style>
   .wizard {

@@ -1,6 +1,6 @@
-import { firebaseConfigured, pushCompletion, pushState, type SyncStatus } from "./firebase";
 import { advanceGoal, blockReason, goalProgress, newId, undoGoal, withinLastWeek } from "./logic";
 import { readData, writeData } from "./persist";
+import { pushSync, restoreFromCode, syncConfigured, type SyncStatus } from "./sync";
 import { emptyData, SLOT_COUNT, type AppData, type Category, type Game, type Goal } from "./types";
 
 const SYNC_DELAY_MS = 1200;
@@ -22,7 +22,7 @@ function normalize(raw: Partial<AppData> | null): AppData {
 class AppStore {
   data = $state<AppData>(emptyData());
   loaded = $state(false);
-  syncStatus = $state<SyncStatus>(firebaseConfigured ? "connecting" : "local");
+  syncStatus = $state<SyncStatus>(syncConfigured ? "connecting" : "local");
   syncError = $state<string | null>(null);
   /** Slot that was just emptied by completing a game, for the celebration card. */
   lastCompleted = $state<{ slot: number; title: string } | null>(null);
@@ -85,21 +85,21 @@ class AppStore {
   async load(): Promise<void> {
     this.data = normalize(await readData());
     this.loaded = true;
-    if (firebaseConfigured) {
+    if (syncConfigured) {
       window.addEventListener("online", () => this.scheduleSync(0));
       window.addEventListener("offline", () => (this.syncStatus = "offline"));
       if (this.data.setupComplete) this.scheduleSync(0);
     }
   }
 
-  /** Persist locally right away, then sync to Firebase shortly after. */
+  /** Persist locally right away, then sync to the cloud shortly after. */
   private commit(): void {
     void writeData($state.snapshot(this.data) as AppData);
     if (this.data.setupComplete) this.scheduleSync();
   }
 
   private scheduleSync(delay = SYNC_DELAY_MS): void {
-    if (!firebaseConfigured) return;
+    if (!syncConfigured) return;
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
     this.#syncTimer = setTimeout(() => void this.sync(), delay);
   }
@@ -117,17 +117,16 @@ class AppStore {
     this.syncStatus = "syncing";
     try {
       const snapshot = $state.snapshot(this.data) as AppData;
-      await pushState(snapshot);
-      for (const id of snapshot.outbox) {
-        const game = snapshot.games.find((g) => g.id === id);
-        if (game) await pushCompletion(snapshot, game);
-        this.data.outbox = this.data.outbox.filter((x) => x !== id);
+      const handled = new Set(await pushSync(snapshot));
+      if (handled.size) {
+        this.data.outbox = this.data.outbox.filter((x) => !handled.has(x));
+        void writeData($state.snapshot(this.data) as AppData);
+        if (this.data.outbox.length) this.#syncAgain = true;
       }
-      if (snapshot.outbox.length) void writeData($state.snapshot(this.data) as AppData);
       this.syncStatus = "synced";
       this.syncError = null;
     } catch (e) {
-      console.error("Firebase sync failed", e);
+      console.error("Cloud sync failed", e);
       this.syncStatus = navigator.onLine ? "error" : "offline";
       this.syncError = e instanceof Error ? e.message : String(e);
       // Back off and retry; local data is already safe on disk.
@@ -139,6 +138,24 @@ class AppStore {
         this.scheduleSync(0);
       }
     }
+  }
+
+  /**
+   * Replaces this install's data with the basket saved under a recovery code
+   * and switches syncing to that account. Throws with a readable message.
+   */
+  async restore(code: string): Promise<void> {
+    const state = await restoreFromCode(code);
+    if (this.#syncTimer) clearTimeout(this.#syncTimer);
+    this.data = normalize({ ...state, codeSaved: true });
+    this.lastCompleted = null;
+    this.syncError = null;
+    this.commit();
+  }
+
+  markCodeSaved(): void {
+    this.data.codeSaved = true;
+    this.commit();
   }
 
   /* ---------- basket ---------- */

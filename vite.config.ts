@@ -22,7 +22,5 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari15",
     minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
-    // Firestore is one large chunk, loaded lazily only when Firebase is configured.
-    chunkSizeWarningLimit: 800,
   },
 });

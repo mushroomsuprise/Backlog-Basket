@@ -1,0 +1,17 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "backlog-basket-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "backlog-basket",
+      // Not a secret: identifies the database inside your Cloudflare account.
+      "database_id": "76b63536-09ef-42d7-8b78-b7f64cbc84ea",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

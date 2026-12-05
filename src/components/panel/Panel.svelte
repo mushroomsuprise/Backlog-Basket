@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../../lib/store.svelte";
+  import { syncConfigured } from "../../lib/sync";
   import Icon from "../Icon.svelte";
   import TwitchGlyph from "../TwitchGlyph.svelte";
   import ChangeGame from "./ChangeGame.svelte";
@@ -7,6 +8,8 @@
   import GoalCard from "./GoalCard.svelte";
   import GoalEditor from "./GoalEditor.svelte";
   import ManageList from "./ManageList.svelte";
+  import RecoverySheet from "./RecoverySheet.svelte";
+  import RestoreSheet from "./RestoreSheet.svelte";
   import SyncPill from "./SyncPill.svelte";
 
   type SheetState =
@@ -14,6 +17,8 @@
     | { kind: "change"; slot: number }
     | { kind: "manage" }
     | { kind: "twitch" }
+    | { kind: "recovery" }
+    | { kind: "restore" }
     | null;
 
   let sheet = $state<SheetState>(null);
@@ -52,6 +57,13 @@
     </div>
   </div>
 
+  {#if syncConfigured && !app.data.codeSaved}
+    <button class="nudge" onclick={() => (sheet = { kind: "recovery" })}>
+      <Icon name="key" size={16} />
+      <span><b>Save your recovery code</b>It's how you get your basket back on a new computer.</span>
+    </button>
+  {/if}
+
   <div class="label"><Icon name="target" />Current goals<span class="right">{filled} of 3</span></div>
 
   <div class="goals">
@@ -67,6 +79,9 @@
 
   <div class="pfoot">
     <button class="btn ghost" onclick={() => (sheet = { kind: "manage" })}><Icon name="list" />Manage list</button>
+    {#if syncConfigured}
+      <button class="btn ghost" onclick={() => (sheet = { kind: "recovery" })}><Icon name="key" />Recovery code</button>
+    {/if}
   </div>
 </div>
 
@@ -79,6 +94,10 @@
   <ManageList onclose={close} />
 {:else if sheet?.kind === "twitch"}
   <EditTwitch onclose={close} />
+{:else if sheet?.kind === "recovery"}
+  <RecoverySheet onclose={close} onrestore={() => (sheet = { kind: "restore" })} />
+{:else if sheet?.kind === "restore"}
+  <RestoreSheet onclose={close} replacing />
 {/if}
 
 <style>
@@ -165,7 +184,32 @@
   .pfoot {
     margin-top: auto;
     display: flex;
+    gap: 8px;
     padding-top: 12px;
+  }
+  .nudge {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-align: left;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--high-bg);
+    border: 1px solid color-mix(in srgb, var(--high) 35%, transparent);
+    border-radius: 10px;
+    padding: 9px 12px;
+    margin-bottom: 14px;
+  }
+  .nudge :global(svg) {
+    color: var(--high);
+  }
+  .nudge b {
+    display: block;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .nudge:hover {
+    border-color: var(--high);
   }
   .pfoot .btn {
     flex: 1;

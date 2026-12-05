@@ -2,8 +2,8 @@
   import { app } from "../../lib/store.svelte";
 
   const LABELS = {
-    local: { text: "Local only", tone: "muted", tip: "Firebase is not configured; data is saved on this computer only." },
-    connecting: { text: "Connecting", tone: "accent", tip: "Signing in to Firebase…" },
+    local: { text: "Local only", tone: "muted", tip: "Cloud sync is not configured; data is saved on this computer only." },
+    connecting: { text: "Connecting", tone: "accent", tip: "Connecting to the sync server…" },
     syncing: { text: "Syncing", tone: "accent", tip: "Sending changes…" },
     synced: { text: "Synced", tone: "green", tip: "All changes saved to the cloud." },
     offline: { text: "Offline", tone: "amber", tip: "Changes are saved locally and will sync when you're back online." },

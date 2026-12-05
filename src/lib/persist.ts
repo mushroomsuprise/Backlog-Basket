@@ -7,56 +7,68 @@ import type { AppData } from "./types";
  */
 
 const FILE = "backlog-basket.json";
-const KEY = "data";
+const DATA_KEY = "data";
+const ACCOUNT_KEY = "account";
 
 export const inTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 type Backend = {
-  read(): Promise<AppData | null>;
-  write(data: AppData): Promise<void>;
+  read<T>(key: string): Promise<T | null>;
+  write(key: string, value: unknown): Promise<void>;
 };
 
-let backend: Backend | null = null;
+let backend: Promise<Backend> | null = null;
 
-async function getBackend(): Promise<Backend> {
-  if (backend) return backend;
-  if (inTauri()) {
-    const { load } = await import("@tauri-apps/plugin-store");
-    const store = await load(FILE, { autoSave: false, defaults: {} });
-    backend = {
-      read: async () => (await store.get<AppData>(KEY)) ?? null,
-      write: async (data) => {
-        await store.set(KEY, data);
-        await store.save();
-      },
-    };
-  } else {
-    backend = {
-      read: async () => {
+function getBackend(): Promise<Backend> {
+  backend ??= (async (): Promise<Backend> => {
+    if (inTauri()) {
+      const { load } = await import("@tauri-apps/plugin-store");
+      const store = await load(FILE, { autoSave: false, defaults: {} });
+      return {
+        read: async <T>(key: string) => (await store.get<T>(key)) ?? null,
+        write: async (key, value) => {
+          await store.set(key, value);
+          await store.save();
+        },
+      };
+    }
+    return {
+      read: async <T>(key: string) => {
         try {
-          const raw = localStorage.getItem(`bb:${KEY}`);
-          return raw ? (JSON.parse(raw) as AppData) : null;
+          const raw = localStorage.getItem(`bb:${key}`);
+          return raw ? (JSON.parse(raw) as T) : null;
         } catch {
           return null;
         }
       },
-      write: async (data) => {
+      write: async (key, value) => {
         try {
-          localStorage.setItem(`bb:${KEY}`, JSON.stringify(data));
+          localStorage.setItem(`bb:${key}`, JSON.stringify(value));
         } catch {
           /* storage unavailable; keep running in memory */
         }
       },
     };
-  }
+  })();
   return backend;
 }
 
 export async function readData(): Promise<AppData | null> {
-  return (await getBackend()).read();
+  return (await getBackend()).read<AppData>(DATA_KEY);
 }
 
 export async function writeData(data: AppData): Promise<void> {
-  return (await getBackend()).write(data);
+  return (await getBackend()).write(DATA_KEY, data);
+}
+
+/** This install's sync identity: a random user id and its recovery code (the secret that proves it). */
+export type Account = { uid: string; secret: string };
+
+export async function readAccount(): Promise<Account | null> {
+  return (await getBackend()).read<Account>(ACCOUNT_KEY);
+}
+
+export async function writeAccount(account: Account): Promise<void> {
+  return (await getBackend()).write(ACCOUNT_KEY, account);
 }

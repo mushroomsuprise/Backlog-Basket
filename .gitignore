@@ -11,3 +11,5 @@ vite.config.ts.timestamp-*
 /dist
 /src-tauri/target
 README.md
+.wrangler
+.claude/launch.json
