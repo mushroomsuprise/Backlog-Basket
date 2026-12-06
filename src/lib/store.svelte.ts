@@ -27,6 +27,8 @@ class AppStore {
   prefs = $state<Prefs>(defaultPrefs());
   syncStatus = $state<SyncStatus>(syncConfigured ? "connecting" : "local");
   syncError = $state<string | null>(null);
+  /** Bumped when a global shortcut advances a goal, so that card can flash. */
+  pulse = $state<{ gameId: string; n: number } | null>(null);
   /** Slot that was just emptied by completing a game, for the celebration card. */
   lastCompleted = $state<{ slot: number; title: string } | null>(null);
 
@@ -97,11 +99,72 @@ class AppStore {
     }
   }
 
-  setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
+  setPref<K extends "alwaysOnTop" | "allWorkspaces">(key: K, value: Prefs[K]): void {
     this.prefs[key] = value;
+    void applyWindowPrefs(this.savePrefs());
+  }
+
+  private savePrefs(): Prefs {
     const snapshot = $state.snapshot(this.prefs) as Prefs;
     void writePrefs(snapshot);
-    void applyWindowPrefs(snapshot);
+    return snapshot;
+  }
+
+  /* ---------- global shortcuts ---------- */
+
+  shortcutFor(gameId: string): string | null {
+    return this.prefs.shortcuts[gameId] ?? null;
+  }
+
+  /** Accelerator → game id for the shortcuts that should be live: active games that have a goal. */
+  get hotkeyTargets(): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const g of this.activeGames) {
+      const accel = this.prefs.shortcuts[g.id];
+      if (accel && g.goal) map.set(accel, g.id);
+    }
+    return map;
+  }
+
+  /** Why `accel` can't be given to `gameId`, or null. Only another *active* game blocks it. */
+  shortcutConflict(gameId: string, accel: string): string | null {
+    for (const [otherId, a] of Object.entries(this.prefs.shortcuts)) {
+      if (a !== accel || otherId === gameId) continue;
+      const other = this.byId(otherId);
+      if (other && this.isActive(otherId)) return `Already used for ${other.title}.`;
+    }
+    return null;
+  }
+
+  /** Sets or clears a game's shortcut. An inactive game holding the same combo gives it up. */
+  setShortcut(gameId: string, accel: string | null): string | null {
+    if (accel) {
+      const conflict = this.shortcutConflict(gameId, accel);
+      if (conflict) return conflict;
+      for (const [otherId, a] of Object.entries(this.prefs.shortcuts)) {
+        if (a === accel && otherId !== gameId) delete this.prefs.shortcuts[otherId];
+      }
+      this.prefs.shortcuts[gameId] = accel;
+    } else {
+      delete this.prefs.shortcuts[gameId];
+    }
+    this.savePrefs();
+    return null;
+  }
+
+  private dropShortcut(gameId: string): void {
+    if (gameId in this.prefs.shortcuts) {
+      delete this.prefs.shortcuts[gameId];
+      this.savePrefs();
+    }
+  }
+
+  /** Called by a global shortcut: advance the goal if the game is active and not finished. */
+  advanceFromHotkey(gameId: string): void {
+    const game = this.byId(gameId);
+    if (!game?.goal || !this.isActive(gameId) || goalProgress(game.goal)?.percent === 100) return;
+    this.advance(gameId);
+    this.pulse = { gameId, n: (this.pulse?.n ?? 0) + 1 };
   }
 
   /** Persist locally right away, then sync to the cloud shortly after. */
@@ -195,6 +258,7 @@ class AppStore {
     if (this.isActive(id)) return;
     this.data.games = this.data.games.filter((g) => g.id !== id);
     this.data.outbox = this.data.outbox.filter((x) => x !== id);
+    this.dropShortcut(id);
     this.commit();
   }
 
@@ -251,6 +315,7 @@ class AppStore {
     this.data.active[slot] = null;
     if (!this.data.outbox.includes(game.id)) this.data.outbox.push(game.id);
     this.lastCompleted = { slot, title: game.title };
+    this.dropShortcut(game.id);
     this.commit();
   }
 }

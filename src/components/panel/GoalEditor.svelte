@@ -4,6 +4,7 @@
   import { app } from "../../lib/store.svelte";
   import type { Game, Goal } from "../../lib/types";
   import Icon from "../Icon.svelte";
+  import ShortcutRecorder from "../ShortcutRecorder.svelte";
   import Sheet from "./Sheet.svelte";
 
   let { game, onclose }: { game: Game; onclose: () => void } = $props();
@@ -14,6 +15,8 @@
   let draft = $state<Goal>(untrack(() => (game.goal ? ($state.snapshot(game.goal) as Goal) : blankGoal())));
   let newStep = $state("");
   let stepInput = $state<HTMLInputElement>();
+  // Per-device global shortcut; also only applied on Save.
+  let shortcut = $state<string | null>(untrack(() => app.shortcutFor(game.id)));
   let dragIndex = $state<number | null>(null);
   let overIndex = $state<number | null>(null);
 
@@ -56,11 +59,13 @@
       unit: draft.unit.trim().slice(0, 30),
     };
     app.saveGoal(game.id, $state.snapshot(goal) as Goal);
+    app.setShortcut(game.id, shortcut);
     onclose();
   }
 
   function remove() {
     app.saveGoal(game.id, null);
+    app.setShortcut(game.id, null);
     onclose();
   }
 </script>
@@ -130,6 +135,19 @@
     <input bind:value={draft.unit} placeholder="e.g. feathers, wins, chapters" maxlength="30" />
   {/if}
 
+  <div class="flab gap">Global shortcut (optional)</div>
+  <ShortcutRecorder
+    value={shortcut}
+    onchange={(accel) => {
+      const conflict = accel ? app.shortcutConflict(game.id, accel) : null;
+      if (!conflict) shortcut = accel;
+      return conflict;
+    }}
+  />
+  <p class="sc-hint">
+    Works even while a game is focused: each press {draft.kind === "steps" ? "ticks off the next step" : "adds 1"}.
+  </p>
+
   {#snippet actions()}
     {#if game.goal}<button class="btn ghost danger" onclick={remove}>Remove goal</button>{/if}
     <button class="btn ghost" onclick={onclose}>Cancel</button>
@@ -138,6 +156,11 @@
 </Sheet>
 
 <style>
+  .sc-hint {
+    font-size: 11px;
+    color: var(--faint);
+    margin-top: 6px;
+  }
   .gap {
     margin-top: 12px;
   }

@@ -3,7 +3,9 @@
   import { canUndo, goalFootline, goalProgress, progressLabel } from "../../lib/logic";
   import { app } from "../../lib/store.svelte";
   import type { Game } from "../../lib/types";
+  import { formatAccel } from "../../lib/shortcuts";
   import Icon from "../Icon.svelte";
+  import Keys from "../Keys.svelte";
 
   let {
     game,
@@ -18,6 +20,20 @@
   } = $props();
 
   let menuOpen = $state(false);
+  let flashing = $state(false);
+
+  const shortcut = $derived(game?.goal ? app.shortcutFor(game.id) : null);
+
+  // Flash the card when a global shortcut advances this goal (feedback while the game has focus).
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const p = app.pulse;
+    if (!p || p.gameId !== game?.id) return;
+    flashing = false;
+    requestAnimationFrame(() => (flashing = true));
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (flashing = false), 700);
+  });
   let menuUp = $state(false);
   let menuWrap = $state<HTMLDivElement>();
 
@@ -49,7 +65,7 @@
     <button class="btn sm primary" onclick={onchange}>Choose next game</button>
   </div>
 {:else}
-  <article class="goal" class:complete={met}>
+  <article class="goal" class:complete={met} class:flash={flashing}>
     <div class="main">
       <div class="row1">
         <div class="name" title={game.title}>{game.title}</div>
@@ -84,7 +100,12 @@
       {#if met}
         <button class="btn sm green" onclick={() => app.complete(slot)}><Icon name="check" />Mark complete</button>
       {:else if game.goal}
-        <button class="btn sm outline" onclick={() => app.advance(game.id)}>
+        {#if shortcut}<Keys accel={shortcut} small />{/if}
+        <button
+          class="btn sm outline"
+          title={shortcut ? `Shortcut: ${formatAccel(shortcut)}` : undefined}
+          onclick={() => app.advance(game.id)}
+        >
           {#if game.goal.kind === "counter"}+1{:else}<Icon name="check" />Step done{/if}
         </button>
       {:else}
@@ -230,6 +251,18 @@
   }
   .complete {
     border-color: var(--green-line);
+  }
+  .flash {
+    animation: flash 0.7s ease-out;
+  }
+  @keyframes flash {
+    0% {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.45);
+    }
+    100% {
+      box-shadow: 0 0 0 3px rgba(139, 92, 246, 0);
+    }
   }
   .complete .bar i {
     background: var(--green);

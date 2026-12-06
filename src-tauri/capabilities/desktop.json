@@ -1,0 +1,12 @@
+{
+  "identifier": "desktop-capability",
+  "description": "Global keyboard shortcuts for advancing goals (desktop only)",
+  "platforms": ["macOS", "windows", "linux"],
+  "windows": ["main"],
+  "permissions": [
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister",
+    "global-shortcut:allow-unregister-all",
+    "global-shortcut:allow-is-registered"
+  ]
+}

@@ -74,19 +74,27 @@ export async function writeAccount(account: Account): Promise<void> {
   return (await getBackend()).write(ACCOUNT_KEY, account);
 }
 
-/** Per-device window preferences. Kept out of AppData so they don't sync to other computers. */
+/** Per-device preferences. Kept out of AppData so they don't sync to other computers. */
 export type Prefs = {
   /** Keep the panel above other windows. */
   alwaysOnTop: boolean;
   /** Show the panel on every desktop/Space, including other apps' full-screen Spaces (macOS/Linux). */
   allWorkspaces: boolean;
+  /** Global keyboard shortcut per game id (Tauri accelerator, e.g. "Control+Shift+Digit1"). */
+  shortcuts: Record<string, string>;
 };
 
-export const defaultPrefs = (): Prefs => ({ alwaysOnTop: false, allWorkspaces: false });
+export const defaultPrefs = (): Prefs => ({ alwaysOnTop: false, allWorkspaces: false, shortcuts: {} });
 
 export async function readPrefs(): Promise<Prefs> {
   const saved = await (await getBackend()).read<Partial<Prefs>>(PREFS_KEY);
-  return { ...defaultPrefs(), ...(saved ?? {}) };
+  const prefs = { ...defaultPrefs(), ...(saved ?? {}) };
+  const sc = prefs.shortcuts;
+  prefs.shortcuts =
+    sc && typeof sc === "object" && !Array.isArray(sc)
+      ? Object.fromEntries(Object.entries(sc).filter(([, v]) => typeof v === "string" && v.length > 0))
+      : {};
+  return prefs;
 }
 
 export async function writePrefs(prefs: Prefs): Promise<void> {

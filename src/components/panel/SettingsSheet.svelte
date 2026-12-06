@@ -3,6 +3,7 @@
   import { syncConfigured } from "../../lib/sync";
   import { supportsAllWorkspaces } from "../../lib/window";
   import Icon from "../Icon.svelte";
+  import ShortcutRecorder from "../ShortcutRecorder.svelte";
   import TwitchGlyph from "../TwitchGlyph.svelte";
   import Sheet from "./Sheet.svelte";
   import SyncPill, { syncTip } from "./SyncPill.svelte";
@@ -16,6 +17,8 @@
     ontwitch: () => void;
     onrecovery: () => void;
   } = $props();
+
+  const isLinux = /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
 </script>
 
 {#snippet toggle(checked: boolean, label: string, hint: string, onchange: (v: boolean) => void)}
@@ -56,6 +59,32 @@
     {/if}
   </div>
   <p class="note">Games in exclusive full-screen mode draw over every window. Use borderless/windowed mode to keep the panel visible.</p>
+
+  <div class="flab gap">Global shortcuts</div>
+  <div class="group">
+    {#each app.activeGames as game (game.id)}
+      <div class="row sc-row">
+        <span class="txt"><b class="ellipsis">{game.title}</b>
+          <span>{game.goal ? (game.goal.kind === "steps" ? "Ticks off the next step" : "Adds 1") : "Set a goal first"}</span>
+        </span>
+        {#if game.goal}
+          <div class="sc-rec">
+            <ShortcutRecorder
+              label="Shortcut for {game.title}"
+              value={app.shortcutFor(game.id)}
+              onchange={(accel) => app.setShortcut(game.id, accel)}
+            />
+          </div>
+        {/if}
+      </div>
+    {:else}
+      <p class="note">Pick games for your goals to set shortcuts.</p>
+    {/each}
+  </div>
+  <p class="note">
+    Shortcuts work while other apps (like your game) are focused.{#if isLinux}
+      On Linux they need an X11 session; Wayland doesn't allow global shortcuts.{/if}
+  </p>
 
   {#if syncConfigured}
     <div class="flab gap">Recovery code</div>
@@ -115,6 +144,18 @@
   }
   .toggle-row {
     cursor: pointer;
+  }
+  .sc-row {
+    align-items: flex-start;
+  }
+  .sc-rec {
+    width: 170px;
+    flex: none;
+  }
+  .ellipsis {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .toggle-row:hover {
     border-color: var(--line2);
