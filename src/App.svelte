@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Panel from "./components/panel/Panel.svelte";
   import Wizard from "./components/wizard/Wizard.svelte";
   import { app } from "./lib/store.svelte";
-  import { fitWindow } from "./lib/window";
+  import { applyWindowPrefs, fitWindow } from "./lib/window";
 
   onMount(() => {
     void app.load();
@@ -12,7 +12,10 @@
   const mode = $derived(app.data.setupComplete ? "panel" : "wizard");
 
   $effect(() => {
-    if (app.loaded) void fitWindow(mode);
+    if (!app.loaded) return;
+    // Untracked: toggling a pref must not re-run fitWindow (app.setPref applies it).
+    const prefs = untrack(() => $state.snapshot(app.prefs));
+    void fitWindow(mode).then(() => applyWindowPrefs(prefs));
   });
 </script>
 

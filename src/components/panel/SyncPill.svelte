@@ -1,5 +1,5 @@
-<script lang="ts">
-  import { app } from "../../lib/store.svelte";
+<script lang="ts" module>
+  import type { SyncStatus } from "../../lib/sync";
 
   const LABELS = {
     local: { text: "Local only", tone: "muted", tip: "Cloud sync is not configured; data is saved on this computer only." },
@@ -10,8 +10,17 @@
     error: { text: "Sync error", tone: "red", tip: "" },
   } as const;
 
+  /** One-line explanation of a sync status. */
+  export function syncTip(status: SyncStatus, error: string | null): string {
+    return status === "error" ? `Retrying soon. ${error ?? ""}`.trim() : LABELS[status].tip;
+  }
+</script>
+
+<script lang="ts">
+  import { app } from "../../lib/store.svelte";
+
   const l = $derived(LABELS[app.syncStatus]);
-  const tip = $derived(app.syncStatus === "error" ? `Retrying soon. ${app.syncError ?? ""}` : l.tip);
+  const tip = $derived(syncTip(app.syncStatus, app.syncError));
 </script>
 
 <span class="sync {l.tone}" title={tip}><i></i>{l.text}</span>

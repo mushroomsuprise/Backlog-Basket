@@ -1,6 +1,7 @@
 import { advanceGoal, blockReason, goalProgress, newId, undoGoal, withinLastWeek } from "./logic";
-import { readData, writeData } from "./persist";
+import { defaultPrefs, readData, readPrefs, writeData, writePrefs, type Prefs } from "./persist";
 import { pushSync, restoreFromCode, syncConfigured, type SyncStatus } from "./sync";
+import { applyWindowPrefs } from "./window";
 import { emptyData, SLOT_COUNT, type AppData, type Category, type Game, type Goal } from "./types";
 
 const SYNC_DELAY_MS = 1200;
@@ -22,6 +23,8 @@ function normalize(raw: Partial<AppData> | null): AppData {
 class AppStore {
   data = $state<AppData>(emptyData());
   loaded = $state(false);
+  /** Per-device window preferences (not synced). */
+  prefs = $state<Prefs>(defaultPrefs());
   syncStatus = $state<SyncStatus>(syncConfigured ? "connecting" : "local");
   syncError = $state<string | null>(null);
   /** Slot that was just emptied by completing a game, for the celebration card. */
@@ -83,13 +86,22 @@ class AppStore {
   /* ---------- lifecycle ---------- */
 
   async load(): Promise<void> {
-    this.data = normalize(await readData());
+    const [data, prefs] = await Promise.all([readData(), readPrefs()]);
+    this.data = normalize(data);
+    this.prefs = prefs;
     this.loaded = true;
     if (syncConfigured) {
       window.addEventListener("online", () => this.scheduleSync(0));
       window.addEventListener("offline", () => (this.syncStatus = "offline"));
       if (this.data.setupComplete) this.scheduleSync(0);
     }
+  }
+
+  setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
+    this.prefs[key] = value;
+    const snapshot = $state.snapshot(this.prefs) as Prefs;
+    void writePrefs(snapshot);
+    void applyWindowPrefs(snapshot);
   }
 
   /** Persist locally right away, then sync to the cloud shortly after. */

@@ -13,3 +13,4 @@ vite.config.ts.timestamp-*
 README.md
 .wrangler
 .claude/launch.json
+OVERLAY_HANDOFF.md

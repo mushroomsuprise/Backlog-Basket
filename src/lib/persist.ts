@@ -9,6 +9,7 @@ import type { AppData } from "./types";
 const FILE = "backlog-basket.json";
 const DATA_KEY = "data";
 const ACCOUNT_KEY = "account";
+const PREFS_KEY = "prefs";
 
 export const inTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -71,4 +72,23 @@ export async function readAccount(): Promise<Account | null> {
 
 export async function writeAccount(account: Account): Promise<void> {
   return (await getBackend()).write(ACCOUNT_KEY, account);
+}
+
+/** Per-device window preferences. Kept out of AppData so they don't sync to other computers. */
+export type Prefs = {
+  /** Keep the panel above other windows. */
+  alwaysOnTop: boolean;
+  /** Show the panel on every desktop/Space, including other apps' full-screen Spaces (macOS/Linux). */
+  allWorkspaces: boolean;
+};
+
+export const defaultPrefs = (): Prefs => ({ alwaysOnTop: false, allWorkspaces: false });
+
+export async function readPrefs(): Promise<Prefs> {
+  const saved = await (await getBackend()).read<Partial<Prefs>>(PREFS_KEY);
+  return { ...defaultPrefs(), ...(saved ?? {}) };
+}
+
+export async function writePrefs(prefs: Prefs): Promise<void> {
+  return (await getBackend()).write(PREFS_KEY, prefs);
 }

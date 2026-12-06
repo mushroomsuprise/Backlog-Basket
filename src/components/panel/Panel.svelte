@@ -10,19 +10,32 @@
   import ManageList from "./ManageList.svelte";
   import RecoverySheet from "./RecoverySheet.svelte";
   import RestoreSheet from "./RestoreSheet.svelte";
-  import SyncPill from "./SyncPill.svelte";
+  import SettingsSheet from "./SettingsSheet.svelte";
 
   type SheetState =
     | { kind: "edit"; gameId: string }
     | { kind: "change"; slot: number }
     | { kind: "manage" }
-    | { kind: "twitch" }
-    | { kind: "recovery" }
-    | { kind: "restore" }
+    | { kind: "settings" }
+    | { kind: "twitch"; fromSettings?: boolean }
+    | { kind: "recovery"; fromSettings?: boolean }
+    | { kind: "restore"; fromSettings?: boolean }
     | null;
 
   let sheet = $state<SheetState>(null);
-  const close = () => (sheet = null);
+  // Sheets opened from Settings go back to Settings when closed.
+  const close = () => (sheet = sheet && "fromSettings" in sheet && sheet.fromSettings ? { kind: "settings" } : null);
+
+  // Dot on the gear when something in Settings needs attention.
+  const attention = $derived(
+    app.syncStatus === "error"
+      ? { tone: "red", why: "Sync error" }
+      : app.syncStatus === "offline"
+        ? { tone: "amber", why: "Offline" }
+        : syncConfigured && !app.data.codeSaved
+          ? { tone: "amber", why: "Save your recovery code" }
+          : null,
+  );
 
   const stats = $derived(app.stats);
   const filled = $derived(app.activeGames.length);
@@ -37,7 +50,15 @@
         <TwitchGlyph size={12} />{app.data.twitchUsername}
       </button>
     </div>
-    <SyncPill />
+    <button
+      class="iconbtn gear"
+      aria-label={attention ? `Settings (${attention.why})` : "Settings"}
+      title={attention ? `Settings · ${attention.why}` : "Settings"}
+      onclick={() => (sheet = { kind: "settings" })}
+    >
+      <Icon name="gear" size={17} />
+      {#if attention}<i class="dot {attention.tone}"></i>{/if}
+    </button>
   </header>
   <div class="stats">
     <div>
@@ -57,13 +78,6 @@
     </div>
   </div>
 
-  {#if syncConfigured && !app.data.codeSaved}
-    <button class="nudge" onclick={() => (sheet = { kind: "recovery" })}>
-      <Icon name="key" size={16} />
-      <span><b>Save your recovery code</b>It's how you get your basket back on a new computer.</span>
-    </button>
-  {/if}
-
   <div class="label"><Icon name="target" />Current goals<span class="right">{filled} of 3</span></div>
 
   <div class="goals">
@@ -79,9 +93,6 @@
 
   <div class="pfoot">
     <button class="btn ghost" onclick={() => (sheet = { kind: "manage" })}><Icon name="list" />Manage list</button>
-    {#if syncConfigured}
-      <button class="btn ghost" onclick={() => (sheet = { kind: "recovery" })}><Icon name="key" />Recovery code</button>
-    {/if}
   </div>
 </div>
 
@@ -94,8 +105,14 @@
   <ManageList onclose={close} />
 {:else if sheet?.kind === "twitch"}
   <EditTwitch onclose={close} />
+{:else if sheet?.kind === "settings"}
+  <SettingsSheet
+    onclose={close}
+    ontwitch={() => (sheet = { kind: "twitch", fromSettings: true })}
+    onrecovery={() => (sheet = { kind: "recovery", fromSettings: true })}
+  />
 {:else if sheet?.kind === "recovery"}
-  <RecoverySheet onclose={close} onrestore={() => (sheet = { kind: "restore" })} />
+  <RecoverySheet onclose={close} onrestore={() => (sheet = { kind: "restore", fromSettings: sheet?.kind === "recovery" && sheet.fromSettings })} />
 {:else if sheet?.kind === "restore"}
   <RestoreSheet onclose={close} replacing />
 {/if}
@@ -187,29 +204,26 @@
     gap: 8px;
     padding-top: 12px;
   }
-  .nudge {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    text-align: left;
-    font-size: 12px;
-    color: var(--muted);
-    background: var(--high-bg);
-    border: 1px solid color-mix(in srgb, var(--high) 35%, transparent);
-    border-radius: 10px;
-    padding: 9px 12px;
-    margin-bottom: 14px;
+  .gear {
+    position: relative;
+    width: 32px;
+    height: 32px;
   }
-  .nudge :global(svg) {
-    color: var(--high);
+  .dot {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px solid var(--page);
+    box-sizing: content-box;
   }
-  .nudge b {
-    display: block;
-    color: var(--text);
-    font-size: 13px;
+  .dot.amber {
+    background: var(--high);
   }
-  .nudge:hover {
-    border-color: var(--high);
+  .dot.red {
+    background: var(--danger);
   }
   .pfoot .btn {
     flex: 1;
