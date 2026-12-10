@@ -9,11 +9,15 @@ import type { AppData, Game } from "./types";
  * and keeps them in local storage. The recovery code is the account's secret:
  * the Worker stores a hash of it the first time it sees the id and only accepts
  * writes for that id with the same code. Typing the code on another install
- * restores the basket. Nothing privileged ships with the app; VITE_API_URL is a
- * public address.
+ * restores the basket. Nothing privileged ships with the app; the API address
+ * is public.
  */
 
-const API_URL = (import.meta.env.VITE_API_URL ?? "").trim().replace(/\/+$/, "");
+/** The production sync API, built into every copy of the app. */
+const DEFAULT_API_URL = "https://backlog-basket-api.backlog-basket.workers.dev";
+
+// VITE_API_URL (in .env) optionally points a dev build somewhere else, e.g. a local `npm run api:dev`.
+const API_URL = (import.meta.env.VITE_API_URL?.trim() || DEFAULT_API_URL).replace(/\/+$/, "");
 const TIMEOUT_MS = 15_000;
 
 export const syncConfigured = Boolean(API_URL);

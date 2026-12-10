@@ -44,7 +44,7 @@ export const countCategory = (games: Game[], c: Category): number =>
 
 /* ---------- Random picks ---------- */
 
-const randomItem = <T>(items: T[]): T | null =>
+export const randomItem = <T>(items: T[]): T | null =>
   items.length ? items[Math.floor(Math.random() * items.length)] : null;
 
 function shuffled<T>(items: T[]): T[] {

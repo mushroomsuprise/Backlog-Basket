@@ -41,6 +41,14 @@
     <button class="btn ghost sm" onclick={ontwitch}><Icon name="edit" />Edit</button>
   </div>
 
+  <div class="flab gap">Goals</div>
+  {@render toggle(
+    app.prefs.autoPick,
+    "Auto-pick next game",
+    "When you complete a game, fill its slot with a random game from your basket.",
+    (v) => app.setPref("autoPick", v),
+  )}
+
   <div class="flab gap">Window</div>
   <div class="group">
     {@render toggle(

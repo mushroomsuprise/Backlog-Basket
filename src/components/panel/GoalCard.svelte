@@ -41,6 +41,12 @@
   const met = $derived(p?.percent === 100);
   const foot = $derived(game?.goal ? goalFootline(game.goal) : null);
   const celebrate = $derived(!game && app.lastCompleted?.slot === slot ? app.lastCompleted.title : null);
+  // The auto-pick setting just put this game here after another one was completed.
+  const autoPickedAfter = $derived(
+    game && app.lastCompleted?.slot === slot && app.lastCompleted.autoPicked === game.id
+      ? app.lastCompleted.title
+      : null,
+  );
 
   function menu(action: () => void) {
     menuOpen = false;
@@ -66,6 +72,14 @@
   </div>
 {:else}
   <article class="goal" class:complete={met} class:flash={flashing}>
+    {#if autoPickedAfter}
+      <div class="autopick">
+        <Icon name="party" />
+        <span class="grow"><b>{autoPickedAfter}</b> completed! Picked <b>{game.title}</b> at random.</span>
+        <button class="link" onclick={onchange}>Choose instead</button>
+        <button class="x" aria-label="Dismiss" onclick={() => app.dismissCompleted()}><Icon name="x" size={12} /></button>
+      </div>
+    {/if}
     <div class="main">
       <div class="row1">
         <div class="name" title={game.title}>{game.title}</div>
@@ -153,6 +167,53 @@
   }
   .main {
     padding: 12px 14px;
+  }
+  .autopick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px 7px 14px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--accent-bg);
+    border-bottom: 1px solid var(--line);
+    border-radius: 12px 12px 0 0;
+  }
+  .autopick :global(svg) {
+    color: var(--accent2);
+  }
+  .autopick .grow {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .autopick b {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .autopick .link {
+    flex: none;
+    color: var(--accent2);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .autopick .link:hover {
+    text-decoration: underline;
+  }
+  .autopick .x {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    color: var(--faint);
+  }
+  .autopick .x:hover {
+    color: var(--text);
+    background: var(--line);
   }
   .row1 {
     display: flex;

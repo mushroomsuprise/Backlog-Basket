@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from "svelte";
+  import { randomItem } from "../../lib/logic";
   import { app } from "../../lib/store.svelte";
   import { MAX_PER_CATEGORY, type Category } from "../../lib/types";
   import Icon from "../Icon.svelte";
@@ -27,6 +29,17 @@
     { cat: "high", title: "High commitment" },
     { cat: "low", title: "Low commitment" },
   ];
+
+  /** Selects a random game (within the search, if any) so the user can confirm it or roll again. */
+  async function pickRandom() {
+    const pool = filtered.length ? filtered : candidates;
+    const others = pool.filter((g) => g.id !== selected);
+    const g = randomItem(others.length ? others : pool);
+    if (!g) return;
+    selected = g.id;
+    await tick();
+    document.getElementById(`cand-${g.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
 
   function swap() {
     if (!selected) return;
@@ -63,6 +76,7 @@
           {#each list as g (g.id)}
             <li>
               <button
+                id="cand-{g.id}"
                 class="item"
                 class:sel={selected === g.id}
                 onclick={() => (selected = g.id)}
@@ -90,6 +104,9 @@
 
   {#snippet actions()}
     <button class="btn ghost" onclick={onclose}>Cancel</button>
+    <button class="btn ghost" disabled={candidates.length === 0} onclick={pickRandom}>
+      <Icon name="dice" />Random
+    </button>
     <button class="btn primary" disabled={!selected} onclick={swap}>{current ? "Swap in" : "Add to goals"}</button>
   {/snippet}
 </Sheet>

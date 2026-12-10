@@ -1,4 +1,4 @@
-import { advanceGoal, blockReason, goalProgress, newId, undoGoal, withinLastWeek } from "./logic";
+import { advanceGoal, blockReason, goalProgress, newId, randomItem, undoGoal, withinLastWeek } from "./logic";
 import { defaultPrefs, readData, readPrefs, writeData, writePrefs, type Prefs } from "./persist";
 import { pushSync, restoreFromCode, syncConfigured, type SyncStatus } from "./sync";
 import { applyWindowPrefs } from "./window";
@@ -30,7 +30,8 @@ class AppStore {
   /** Bumped when a global shortcut advances a goal, so that card can flash. */
   pulse = $state<{ gameId: string; n: number } | null>(null);
   /** Slot that was just emptied by completing a game, for the celebration card. */
-  lastCompleted = $state<{ slot: number; title: string } | null>(null);
+  /** `autoPicked` is the id of the game the auto-pick setting put in that slot, if any. */
+  lastCompleted = $state<{ slot: number; title: string; autoPicked?: string } | null>(null);
 
   #syncTimer: ReturnType<typeof setTimeout> | null = null;
   #syncing = false;
@@ -99,9 +100,10 @@ class AppStore {
     }
   }
 
-  setPref<K extends "alwaysOnTop" | "allWorkspaces">(key: K, value: Prefs[K]): void {
+  setPref<K extends "alwaysOnTop" | "allWorkspaces" | "autoPick">(key: K, value: Prefs[K]): void {
     this.prefs[key] = value;
-    void applyWindowPrefs(this.savePrefs());
+    const saved = this.savePrefs();
+    if (key !== "autoPick") void applyWindowPrefs(saved);
   }
 
   private savePrefs(): Prefs {
@@ -316,7 +318,19 @@ class AppStore {
     if (!this.data.outbox.includes(game.id)) this.data.outbox.push(game.id);
     this.lastCompleted = { slot, title: game.title };
     this.dropShortcut(game.id);
+    if (this.prefs.autoPick) {
+      // candidatesFor applies the max-per-category rule, so the pick always fits.
+      const next = randomItem(this.candidatesFor(slot));
+      if (next) {
+        this.data.active[slot] = next.id;
+        this.lastCompleted.autoPicked = next.id;
+      }
+    }
     this.commit();
+  }
+
+  dismissCompleted(): void {
+    this.lastCompleted = null;
   }
 }
 

@@ -82,13 +82,21 @@ export type Prefs = {
   allWorkspaces: boolean;
   /** Global keyboard shortcut per game id (Tauri accelerator, e.g. "Control+Shift+Digit1"). */
   shortcuts: Record<string, string>;
+  /** When a game is completed, fill its slot with a random game from the basket. */
+  autoPick: boolean;
 };
 
-export const defaultPrefs = (): Prefs => ({ alwaysOnTop: false, allWorkspaces: false, shortcuts: {} });
+export const defaultPrefs = (): Prefs => ({
+  alwaysOnTop: false,
+  allWorkspaces: false,
+  shortcuts: {},
+  autoPick: false,
+});
 
 export async function readPrefs(): Promise<Prefs> {
   const saved = await (await getBackend()).read<Partial<Prefs>>(PREFS_KEY);
   const prefs = { ...defaultPrefs(), ...(saved ?? {}) };
+  prefs.autoPick = prefs.autoPick === true;
   const sc = prefs.shortcuts;
   prefs.shortcuts =
     sc && typeof sc === "object" && !Array.isArray(sc)

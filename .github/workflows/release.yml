@@ -1,10 +1,6 @@
 # Builds installers for Windows, macOS (Apple Silicon + Intel) and Linux and
 # attaches them to a draft GitHub Release. Run it from the Actions tab, or push
 # a tag like v0.1.0.
-#
-# The sync API address (VITE_API_URL) comes from a repository *variable*
-# (Settings → Secrets and variables → Actions → Variables). It is a public URL,
-# not a secret. Leave it unset to build a local-only app.
 name: Release
 
 on:
@@ -56,7 +52,6 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Backlog Basket v__VERSION__
