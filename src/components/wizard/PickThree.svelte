@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { blockReason, countCategory } from "../../lib/logic";
+  import { blockReason, countCategory, randomAddition, randomReplacement, randomSelection } from "../../lib/logic";
   import { app } from "../../lib/store.svelte";
   import { MAX_PER_CATEGORY, SLOT_COUNT, type Category, type Game } from "../../lib/types";
   import Icon from "../Icon.svelte";
@@ -12,6 +12,28 @@
     if (picks.includes(g.id)) picks = picks.filter((id) => id !== g.id);
     else if (blockReason(picked, g) === null) picks = [...picks, g.id];
   }
+
+  /** Fills all slots at random, trying not to hand back the exact same set. */
+  function randomizeAll() {
+    const before = [...picks].sort().join();
+    let next = randomSelection(app.openGames);
+    for (let i = 0; i < 10 && next.map((g) => g.id).sort().join() === before; i++) {
+      next = randomSelection(app.openGames);
+    }
+    picks = next.map((g) => g.id);
+  }
+
+  function addRandom() {
+    const g = randomAddition(app.openGames, picked);
+    if (g) picks = [...picks, g.id];
+  }
+
+  function reroll(g: Game) {
+    const next = randomReplacement(app.openGames, picked, g);
+    if (next) picks = picks.map((id) => (id === g.id ? next.id : id));
+  }
+
+  const canReroll = (g: Game) => randomReplacement(app.openGames, picked, g) !== null;
 
   const columns: { cat: Category; title: string }[] = [
     { cat: "low", title: "Low commitment" },
@@ -42,12 +64,21 @@
         {#each app.openGames.filter((g) => g.category === col.cat) as g (g.id)}
           {@const on = picks.includes(g.id)}
           {@const reason = on ? null : blockReason(picked, g)}
-          <li>
+          <li class="row">
             <button class="item" class:sel={on} disabled={!!reason} aria-pressed={on} onclick={() => toggle(g)}>
               <span class="check">{#if on}<Icon name="check" size={11} />{/if}</span>
               <span class="grow">{g.title}</span>
               {#if reason === "category-limit"}<span class="why">limit reached</span>{/if}
             </button>
+            {#if on}
+              <button
+                class="reroll"
+                title="Swap for a random game"
+                aria-label="Swap {g.title} for a random game"
+                disabled={!canReroll(g)}
+                onclick={() => reroll(g)}><Icon name="dice" size={13} /></button
+              >
+            {/if}
           </li>
         {/each}
       </ul>
@@ -65,6 +96,12 @@
   {:else}
     <span>Pick {remaining} more.</span>
   {/if}
+  <div class="random">
+    {#if remaining > 0}
+      <button class="btn ghost sm" onclick={addRandom}><Icon name="dice" size={13} />Random pick</button>
+    {/if}
+    <button class="btn ghost sm" onclick={randomizeAll}><Icon name="dice" size={13} />Randomize all</button>
+  </div>
 </div>
 
 <style>
@@ -99,6 +136,36 @@
     overflow: auto;
     margin-top: 10px;
     min-height: 0;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .reroll {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    align-self: stretch;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--muted);
+  }
+  .reroll:hover:not(:disabled) {
+    color: var(--text);
+    border-color: var(--line2);
+    background: var(--card2);
+  }
+  .reroll:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .random {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
   }
   .rule {
     display: flex;

@@ -42,6 +42,44 @@ export function blockReason(selected: Game[], candidate: Game): BlockReason {
 export const countCategory = (games: Game[], c: Category): number =>
   games.filter((g) => g.category === c).length;
 
+/* ---------- Random picks ---------- */
+
+const randomItem = <T>(items: T[]): T | null =>
+  items.length ? items[Math.floor(Math.random() * items.length)] : null;
+
+function shuffled<T>(items: T[]): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** Games that could be added to `selected` without breaking the selection rules. */
+export const eligibleGames = (pool: Game[], selected: Game[]): Game[] =>
+  pool.filter((g) => !selected.some((s) => s.id === g.id) && blockReason(selected, g) === null);
+
+/** A full random selection from `pool` that follows the selection rules. */
+export function randomSelection(pool: Game[]): Game[] {
+  const picked: Game[] = [];
+  for (const g of shuffled(pool)) {
+    if (picked.length >= SLOT_COUNT) break;
+    if (blockReason(picked, g) === null) picked.push(g);
+  }
+  return picked;
+}
+
+/** One random game that can be added to `selected`, or null if none can. */
+export const randomAddition = (pool: Game[], selected: Game[]): Game | null =>
+  randomItem(eligibleGames(pool, selected));
+
+/** A random game to take `outgoing`'s place in `selected`, or null if no other game fits. */
+export function randomReplacement(pool: Game[], selected: Game[], outgoing: Game): Game | null {
+  const rest = selected.filter((g) => g.id !== outgoing.id);
+  return randomItem(eligibleGames(pool, rest).filter((g) => g.id !== outgoing.id));
+}
+
 /* ---------- Goal progress ---------- */
 
 export interface Progress {

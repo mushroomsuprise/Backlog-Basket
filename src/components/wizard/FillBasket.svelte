@@ -7,8 +7,8 @@
   let { lowCount, highCount, ready }: { lowCount: number; highCount: number; ready: boolean } = $props();
 
   const columns: { cat: Category; title: string; tag: string; hint: string }[] = [
-    { cat: "low", title: "Low commitment", tag: "Quick", hint: "A weekend or less, roughly under 15 hours." },
-    { cat: "high", title: "High commitment", tag: "Long haul", hint: "Big adventures, 15+ hours." },
+    { cat: "low", title: "Low commitment", tag: "Low", hint: "Easy to pick up and play when you're low on energy." },
+    { cat: "high", title: "High commitment", tag: "High", hint: "Demanding games that need your full focus." },
   ];
 
   const hint = $derived(
@@ -22,7 +22,7 @@
 
 <div class="label"><Icon name="list" />Step 1 of 3</div>
 <h2 style="margin-top:6px">Fill your basket</h2>
-<p class="sub">Add the games you've been meaning to finish, sorted by how long they take.</p>
+<p class="sub">Add the games you've been meaning to finish, sorted by how much brain power they take.</p>
 
 <div class="cols">
   {#each columns as col (col.cat)}
