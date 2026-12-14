@@ -24,7 +24,9 @@
   const firstOpen = $derived(draft.steps.findIndex((s) => s.doneAt === null));
   const cleanSteps = $derived(draft.steps.filter((s) => s.title.trim()));
   const target = $derived(Math.floor(Number(draft.target)));
-  const canSave = $derived(draft.kind === "steps" ? cleanSteps.length > 0 : Number.isFinite(target) && target >= 1);
+  // A checklist with no steps saves as one step named after the goal (e.g. "Finish the game").
+  const goalTitle = $derived(draft.title.trim() || DEFAULT_TITLE);
+  const canSave = $derived(draft.kind === "steps" || (Number.isFinite(target) && target >= 1));
 
   function addStep(e: SubmitEvent) {
     e.preventDefault();
@@ -47,12 +49,20 @@
     dragIndex = overIndex = null;
   }
 
+  function finalSteps(): Goal["steps"] {
+    const steps = cleanSteps.map((st) => ({ ...st, title: st.title.trim() }));
+    // Text left in "Add a step…" without pressing + still counts.
+    const pending = newStep.trim();
+    if (pending) steps.push({ id: newId(), title: pending.slice(0, 120), doneAt: null });
+    return steps.length ? steps : [{ id: newId(), title: goalTitle, doneAt: null }];
+  }
+
   function save() {
     if (!canSave) return;
     const goal: Goal = {
       ...draft,
-      title: draft.title.trim() || DEFAULT_TITLE,
-      steps: cleanSteps.map((s) => ({ ...s, title: s.title.trim() })),
+      title: goalTitle,
+      steps: finalSteps(),
       target: draft.kind === "counter" ? target : draft.target,
       current:
         draft.kind === "counter" ? Math.min(Math.max(0, Math.floor(Number(draft.current) || 0)), target) : draft.current,
@@ -126,6 +136,9 @@
       <input bind:this={stepInput} bind:value={newStep} placeholder="Add a step…" maxlength="120" />
       <button class="add" type="submit" disabled={!newStep.trim()} aria-label="Add step"><Icon name="plus" /></button>
     </form>
+    {#if cleanSteps.length === 0 && !newStep.trim()}
+      <p class="sc-hint">No steps needed: saving creates one step, “{goalTitle}”.</p>
+    {/if}
   {:else}
     <div class="two gap">
       <div><div class="flab">Current</div><input type="number" min="0" bind:value={draft.current} /></div>
