@@ -1,7 +1,7 @@
 {
   "name": "backlog-basket",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Pick three games from your backlog, set goals, and share progress with your Twitch chat.",
   "type": "module",
   "scripts": {

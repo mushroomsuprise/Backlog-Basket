@@ -1,6 +1,6 @@
 # Builds installers for Windows, macOS (Apple Silicon + Intel) and Linux and
 # attaches them to a draft GitHub Release. Run it from the Actions tab, or push
-# a tag like v0.1.0.
+# a tag like v1.0.0.
 name: Release
 
 on:
