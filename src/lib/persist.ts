@@ -1,9 +1,11 @@
 import type { AppData } from "./types";
 
 /**
- * Local persistence. Inside Tauri the data lives in a JSON file in the OS
- * app-data directory (tauri-plugin-store). In a plain browser (vite dev) it
- * falls back to localStorage so the UI can be developed without the shell.
+ * Local persistence: the app's database of record. Inside Tauri the data lives
+ * in a JSON file in the OS app-data directory (tauri-plugin-store). In a plain
+ * browser (vite dev) it falls back to localStorage so the UI can be developed
+ * without the shell. Nothing here depends on the network; 4-8Live only
+ * receives a public copy of current games and completions (see sync.ts).
  */
 
 const FILE = "backlog-basket.json";
@@ -63,7 +65,7 @@ export async function writeData(data: AppData): Promise<void> {
   return (await getBackend()).write(DATA_KEY, data);
 }
 
-/** This install's sync identity: a random user id and its recovery code (the secret that proves it). */
+/** This install's 4-8Live identity: a random user id and the secret that proves it to the Worker. */
 export type Account = { uid: string; secret: string };
 
 export async function readAccount(): Promise<Account | null> {
@@ -84,6 +86,8 @@ export type Prefs = {
   shortcuts: Record<string, string>;
   /** When a game is completed, fill its slot with a random game from the basket. */
   autoPick: boolean;
+  /** Share current games and completions with 4-8Live. Off by default: the app runs offline. */
+  liveConnected: boolean;
 };
 
 export const defaultPrefs = (): Prefs => ({
@@ -91,12 +95,14 @@ export const defaultPrefs = (): Prefs => ({
   allWorkspaces: false,
   shortcuts: {},
   autoPick: false,
+  liveConnected: false,
 });
 
 export async function readPrefs(): Promise<Prefs> {
   const saved = await (await getBackend()).read<Partial<Prefs>>(PREFS_KEY);
   const prefs = { ...defaultPrefs(), ...(saved ?? {}) };
   prefs.autoPick = prefs.autoPick === true;
+  prefs.liveConnected = prefs.liveConnected === true;
   const sc = prefs.shortcuts;
   prefs.shortcuts =
     sc && typeof sc === "object" && !Array.isArray(sc)

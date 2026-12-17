@@ -1,6 +1,7 @@
 import { advanceGoal, blockReason, goalProgress, newId, randomItem, undoGoal, withinLastWeek } from "./logic";
+import { saveBackup, type Backup } from "./backup";
 import { defaultPrefs, readData, readPrefs, writeData, writePrefs, type Prefs } from "./persist";
-import { pushSync, restoreFromCode, syncConfigured, type SyncStatus } from "./sync";
+import { adoptAccount, pushReport, savedAccount, syncConfigured, type SyncStatus } from "./sync";
 import { applyWindowPrefs } from "./window";
 import { emptyData, SLOT_COUNT, type AppData, type Category, type Game, type Goal } from "./types";
 
@@ -11,6 +12,8 @@ function normalize(raw: Partial<AppData> | null): AppData {
   const base = emptyData();
   if (!raw) return base;
   const data: AppData = { ...base, ...raw, version: 1 };
+  // Left over from cloud-backup versions; no longer used.
+  delete (data as Partial<AppData> & { codeSaved?: unknown }).codeSaved;
   data.games = Array.isArray(raw.games) ? raw.games : [];
   data.outbox = Array.isArray(raw.outbox) ? raw.outbox : [];
   const active = Array.isArray(raw.active) ? raw.active.slice(0, SLOT_COUNT) : [];
@@ -25,7 +28,8 @@ class AppStore {
   loaded = $state(false);
   /** Per-device window preferences (not synced). */
   prefs = $state<Prefs>(defaultPrefs());
-  syncStatus = $state<SyncStatus>(syncConfigured ? "connecting" : "local");
+  /** 4-8Live upload state; "off" while not connected (the default). */
+  syncStatus = $state<SyncStatus>("off");
   syncError = $state<string | null>(null);
   /** Bumped when a global shortcut advances a goal, so that card can flash. */
   pulse = $state<{ gameId: string; n: number } | null>(null);
@@ -38,6 +42,11 @@ class AppStore {
   #syncAgain = false;
 
   /* ---------- derived ---------- */
+
+  /** Uploading to 4-8Live is turned on (and the app has an API address). */
+  get liveConnected(): boolean {
+    return syncConfigured && this.prefs.liveConnected;
+  }
 
   get games(): Game[] {
     return this.data.games;
@@ -93,10 +102,31 @@ class AppStore {
     this.data = normalize(data);
     this.prefs = prefs;
     this.loaded = true;
-    if (syncConfigured) {
-      window.addEventListener("online", () => this.scheduleSync(0));
-      window.addEventListener("offline", () => (this.syncStatus = "offline"));
+    window.addEventListener("online", () => {
+      if (this.liveConnected) this.scheduleSync(0);
+    });
+    window.addEventListener("offline", () => {
+      if (this.liveConnected) this.syncStatus = "no-network";
+    });
+    if (this.liveConnected) {
+      this.syncStatus = "connecting";
       if (this.data.setupComplete) this.scheduleSync(0);
+    }
+  }
+
+  /** Turns the 4-8Live upload on or off. The basket itself always stays local. */
+  setLiveConnected(on: boolean): void {
+    if (!syncConfigured) return;
+    this.prefs.liveConnected = on;
+    this.savePrefs();
+    this.syncError = null;
+    if (this.#syncTimer) clearTimeout(this.#syncTimer);
+    this.#syncTimer = null;
+    if (on) {
+      this.syncStatus = "connecting";
+      if (this.data.setupComplete) this.scheduleSync(0);
+    } else {
+      this.syncStatus = "off";
     }
   }
 
@@ -169,14 +199,14 @@ class AppStore {
     this.pulse = { gameId, n: (this.pulse?.n ?? 0) + 1 };
   }
 
-  /** Persist locally right away, then sync to the cloud shortly after. */
+  /** Persist locally right away, then upload to 4-8Live shortly after (when connected). */
   private commit(): void {
     void writeData($state.snapshot(this.data) as AppData);
     if (this.data.setupComplete) this.scheduleSync();
   }
 
   private scheduleSync(delay = SYNC_DELAY_MS): void {
-    if (!syncConfigured) return;
+    if (!this.liveConnected) return;
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
     this.#syncTimer = setTimeout(() => void this.sync(), delay);
   }
@@ -186,28 +216,33 @@ class AppStore {
       this.#syncAgain = true;
       return;
     }
+    if (!this.liveConnected) return;
     if (!navigator.onLine) {
-      this.syncStatus = "offline";
+      this.syncStatus = "no-network";
       return;
     }
     this.#syncing = true;
     this.syncStatus = "syncing";
     try {
       const snapshot = $state.snapshot(this.data) as AppData;
-      const handled = new Set(await pushSync(snapshot));
+      const handled = new Set(await pushReport(snapshot));
       if (handled.size) {
         this.data.outbox = this.data.outbox.filter((x) => !handled.has(x));
         void writeData($state.snapshot(this.data) as AppData);
         if (this.data.outbox.length) this.#syncAgain = true;
       }
-      this.syncStatus = "synced";
+      this.syncStatus = this.liveConnected ? "synced" : "off";
       this.syncError = null;
     } catch (e) {
-      console.error("Cloud sync failed", e);
-      this.syncStatus = navigator.onLine ? "error" : "offline";
-      this.syncError = e instanceof Error ? e.message : String(e);
-      // Back off and retry; local data is already safe on disk.
-      this.scheduleSync(30_000);
+      console.error("4-8Live upload failed", e);
+      if (this.liveConnected) {
+        this.syncStatus = navigator.onLine ? "error" : "no-network";
+        this.syncError = e instanceof Error ? e.message : String(e);
+        // Back off and retry; local data is already safe on disk.
+        this.scheduleSync(30_000);
+      } else {
+        this.syncStatus = "off";
+      }
     } finally {
       this.#syncing = false;
       if (this.#syncAgain) {
@@ -217,21 +252,20 @@ class AppStore {
     }
   }
 
-  /**
-   * Replaces this install's data with the basket saved under a recovery code
-   * and switches syncing to that account. Throws with a readable message.
-   */
-  async restore(code: string): Promise<void> {
-    const state = await restoreFromCode(code);
-    if (this.#syncTimer) clearTimeout(this.#syncTimer);
-    this.data = normalize({ ...state, codeSaved: true });
-    this.lastCompleted = null;
-    this.syncError = null;
-    this.commit();
+  /* ---------- backup files ---------- */
+
+  /** Saves the basket to a file the user picks. Returns false if they cancelled. */
+  async exportBackup(): Promise<boolean> {
+    return saveBackup($state.snapshot(this.data) as AppData, await savedAccount());
   }
 
-  markCodeSaved(): void {
-    this.data.codeSaved = true;
+  /** Replaces this install's basket with a backup (see backup.ts for reading the file). */
+  async importBackup(backup: Backup): Promise<void> {
+    if (backup.account) await adoptAccount(backup.account);
+    if (this.#syncTimer) clearTimeout(this.#syncTimer);
+    this.data = normalize(backup.data);
+    this.lastCompleted = null;
+    this.syncError = null;
     this.commit();
   }
 
@@ -315,7 +349,8 @@ class AppStore {
     if (!game) return;
     game.completedAt = Date.now();
     this.data.active[slot] = null;
-    if (!this.data.outbox.includes(game.id)) this.data.outbox.push(game.id);
+    // Only games finished while connected are announced on 4-8Live.
+    if (this.liveConnected && !this.data.outbox.includes(game.id)) this.data.outbox.push(game.id);
     this.lastCompleted = { slot, title: game.title };
     this.dropShortcut(game.id);
     if (this.prefs.autoPick) {

@@ -1,8 +1,9 @@
 /**
  * Backlog Basket API: a Cloudflare Worker in front of a D1 database.
  *
- *   POST /v1/sync                  (auth) save app state, public snapshot and new completions
- *   POST /v1/recover               body { code }: returns { uid, state } for that recovery code
+ *   POST /v1/report                (auth) save the public snapshot and new completions (current app)
+ *   POST /v1/sync                  (auth) same, plus the full app state as a backup (older app versions)
+ *   POST /v1/recover               body { code }: returns { uid, state } for that recovery code (older apps)
  *   GET  /v1/players               public: everyone's current games, newest first
  *        ?login=<twitch>           only players using that Twitch name
  *        ?limit=1..500             default 200
@@ -10,11 +11,14 @@
  *        ?uid=<uid> | ?login=<twitch>
  *        ?limit=1..100             default 20
  *
- * Auth: each app install makes a random uid and a recovery code (its secret) on
- * first run and sends `Authorization: Bearer <uid>.<code>`. The first sync for a
- * uid stores a SHA-256 hash of the code; later syncs must present the same code.
- * The code is 25 Crockford base32 characters (125 random bits) and is shown to
- * the user so they can restore their basket on a new install. Nothing
+ * The app is local-first: its basket lives on the user's computer, and only
+ * installs the user connects to 4-8Live call /v1/report. Older versions used
+ * /v1/sync, which also stored the private app state for recovery codes.
+ *
+ * Auth: each app install makes a random uid and a secret code and sends
+ * `Authorization: Bearer <uid>.<code>`. The first write for a uid stores a
+ * SHA-256 hash of the code; later writes must present the same code. The code
+ * is 25 Crockford base32 characters (125 random bits). Nothing
  * privileged ships with the app. This Worker is the security boundary, so every
  * write is validated here (same rules the old firestore.rules enforced).
  *
@@ -199,22 +203,35 @@ async function authenticate(req: Request): Promise<{ uid: string; hash: string }
 
 /* ---------- handlers ---------- */
 
-async function sync(req: Request, env: Env): Promise<Response> {
+/** Empty app state stored for installs that never send one (report-only); /v1/recover treats it as no backup. */
+const NO_STATE = "{}";
+
+/**
+ * Shared by /v1/report (`withState` false) and /v1/sync (true). Without state,
+ * an existing user's stored backup is left as it is and a new user gets NO_STATE.
+ */
+async function writeUpload(req: Request, env: Env, withState: boolean): Promise<Response> {
   const { uid, hash } = await authenticate(req);
   const body = await readBody(req);
-  check(onlyKeys(body, ["state", "player", "completions"]), "Unexpected fields in body.");
+  check(
+    onlyKeys(body, withState ? ["state", "player", "completions"] : ["player", "completions"]),
+    "Unexpected fields in body.",
+  );
 
-  check(isObj(body.state) && Array.isArray(body.state.games), "state: must be an object with a games list.");
-  check(body.state.games.length <= MAX_GAMES, `state: at most ${MAX_GAMES} games.`);
-  const state = JSON.stringify(body.state);
-  check(state.length <= MAX_STATE_CHARS, "state: too large.");
+  let state: string | null = null;
+  if (withState) {
+    check(isObj(body.state) && Array.isArray(body.state.games), "state: must be an object with a games list.");
+    check(body.state.games.length <= MAX_GAMES, `state: at most ${MAX_GAMES} games.`);
+    state = JSON.stringify(body.state);
+    check(state.length <= MAX_STATE_CHARS, "state: too large.");
+  }
 
   const player = parsePlayer(body.player);
   const now = Date.now();
   const rawCompletions = body.completions ?? [];
   check(
     Array.isArray(rawCompletions) && rawCompletions.length <= MAX_COMPLETIONS_PER_SYNC,
-    `completions: at most ${MAX_COMPLETIONS_PER_SYNC} per sync.`,
+    `completions: at most ${MAX_COMPLETIONS_PER_SYNC} per request.`,
   );
   const completions = rawCompletions.map((c, i) => parseCompletion(c, i, now));
 
@@ -222,16 +239,25 @@ async function sync(req: Request, env: Env): Promise<Response> {
     .bind(uid)
     .first<{ secret_hash: string }>();
   if (existing && !sameHex(existing.secret_hash, hash)) {
-    throw new HttpError(401, "Wrong recovery code for this user id.");
+    throw new HttpError(401, "Wrong secret for this user id.");
   }
 
+  // The WHERE clauses re-check ownership inside the write itself.
+  const userWrite =
+    state !== null
+      ? env.DB.prepare(
+          `INSERT INTO users (uid, secret_hash, state, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+           ON CONFLICT (uid) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+           WHERE users.secret_hash = excluded.secret_hash`,
+        ).bind(uid, hash, state, now)
+      : env.DB.prepare(
+          `INSERT INTO users (uid, secret_hash, state, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+           ON CONFLICT (uid) DO UPDATE SET updated_at = excluded.updated_at
+           WHERE users.secret_hash = excluded.secret_hash`,
+        ).bind(uid, hash, NO_STATE, now);
+
   await env.DB.batch([
-    // The WHERE clause re-checks ownership inside the write itself.
-    env.DB.prepare(
-      `INSERT INTO users (uid, secret_hash, state, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
-       ON CONFLICT (uid) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
-       WHERE users.secret_hash = excluded.secret_hash`,
-    ).bind(uid, hash, state, now),
+    userWrite,
     env.DB.prepare(
       `INSERT INTO players (uid, twitch_username, twitch_login, current, stats, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -282,8 +308,10 @@ async function recover(req: Request, env: Env): Promise<Response> {
   const row = await env.DB.prepare("SELECT uid, state, updated_at FROM users WHERE secret_hash = ?")
     .bind(await sha256Hex(code))
     .first<{ uid: string; state: string; updated_at: number }>();
-  if (!row) throw new HttpError(404, "No basket found for that recovery code.");
-  return json({ uid: row.uid, code, state: JSON.parse(row.state), updatedAt: row.updated_at });
+  const state = row ? (JSON.parse(row.state) as Obj) : null;
+  // Report-only installs (current app) have no stored basket to recover.
+  if (!row || !state || !Array.isArray(state.games)) throw new HttpError(404, "No basket found for that recovery code.");
+  return json({ uid: row.uid, code, state, updatedAt: row.updated_at });
 }
 
 function limitParam(url: URL, fallback: number, max: number): number {
@@ -405,7 +433,8 @@ export default {
       const path = url.pathname.replace(/\/+$/, "") || "/";
       const route = `${req.method} ${path}`;
 
-      if (route === "POST /v1/sync") return await sync(req, env);
+      if (route === "POST /v1/report") return await writeUpload(req, env, false);
+      if (route === "POST /v1/sync") return await writeUpload(req, env, true);
       if (route === "POST /v1/recover") return await recover(req, env);
       if (route === "GET /v1/players") return await cachedPublic(url, () => listPlayers(url, env));
       if (route === "GET /v1/completions") return await cachedPublic(url, () => listCompletions(url, env));

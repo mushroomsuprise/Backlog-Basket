@@ -3,17 +3,23 @@ import { readAccount, writeAccount, type Account } from "./persist";
 import type { AppData, Game } from "./types";
 
 /**
- * Cloud sync through the Backlog Basket API (Cloudflare Worker + D1, see worker/).
+ * Optional 4-8Live connection through the Backlog Basket API (Cloudflare Worker
+ * + D1, see worker/).
  *
- * Each install makes its own random user id and a recovery code on first run
- * and keeps them in local storage. The recovery code is the account's secret:
- * the Worker stores a hash of it the first time it sees the id and only accepts
- * writes for that id with the same code. Typing the code on another install
- * restores the basket. Nothing privileged ships with the app; the API address
- * is public.
+ * The app is offline by default: the basket lives in the local store
+ * (persist.ts) and nothing is sent anywhere. When the user turns on
+ * "Connect to 4-8Live", each change uploads a public snapshot (Twitch name,
+ * current games with goal progress, stats) and any games completed while
+ * connected to POST /v1/report. The private basket is never uploaded; backups
+ * are files (backup.ts). The public GET /v1/players and /v1/completions feeds
+ * keep their format, so stream overlays read them unchanged.
+ *
+ * Each install makes a random user id and secret on first upload and keeps
+ * them locally; the Worker stores a hash of the secret the first time it sees
+ * the id and only accepts writes for that id with the same secret.
  */
 
-/** The production sync API, built into every copy of the app. */
+/** The production 4-8Live API, built into every copy of the app. */
 const DEFAULT_API_URL = "https://backlog-basket-api.backlog-basket.workers.dev";
 
 // VITE_API_URL (in .env) optionally points a dev build somewhere else, e.g. a local `npm run api:dev`.
@@ -22,14 +28,16 @@ const TIMEOUT_MS = 15_000;
 
 export const syncConfigured = Boolean(API_URL);
 
-export type SyncStatus = "local" | "connecting" | "syncing" | "synced" | "offline" | "error";
+/** "off" = not connected to 4-8Live (the default); "no-network" = connected but the computer is offline. */
+export type SyncStatus = "off" | "connecting" | "syncing" | "synced" | "no-network" | "error";
 
-/* ---------- recovery codes ---------- */
+/* ---------- install identity ---------- */
 
-// Crockford base32: no I, L, O or U, so codes are easy to read back and type.
+// Crockford base32 (no I, L, O or U). The Worker checks this exact format.
 const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH = 25; // 125 random bits
 const CODE_RE = /^[0-9A-HJKMNP-TV-Z]{25}$/;
+const UID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function newCode(): string {
   // 256 is a multiple of 32, so `byte % 32` is unbiased.
@@ -37,30 +45,18 @@ function newCode(): string {
   return Array.from(bytes, (b) => CODE_ALPHABET[b % 32]).join("");
 }
 
-/** Cleans up a typed code (spaces, dashes, lowercase, O/I/L look-alikes); null if it isn't one. */
-export function normalizeCode(input: string): string | null {
-  const code = input
-    .toUpperCase()
-    .replace(/[\s-]/g, "")
-    .replace(/O/g, "0")
-    .replace(/[IL]/g, "1");
-  return CODE_RE.test(code) ? code : null;
+export function isAccount(a: unknown): a is Account {
+  const o = a as Partial<Account> | null;
+  return !!o && typeof o.uid === "string" && UID_RE.test(o.uid) && typeof o.secret === "string" && CODE_RE.test(o.secret);
 }
-
-/** "ABCDE-FGHJK-..." for display. */
-export function formatCode(code: string): string {
-  return code.match(/.{1,5}/g)?.join("-") ?? code;
-}
-
-/* ---------- account ---------- */
 
 let accountPromise: Promise<Account> | null = null;
 
-/** Loads this install's account, creating it on first use. */
+/** Loads this install's identity, creating it on first use. */
 function account(): Promise<Account> {
   accountPromise ??= (async () => {
     const saved = await readAccount();
-    if (saved?.uid && saved.secret && CODE_RE.test(saved.secret)) return saved;
+    if (isAccount(saved)) return saved;
     const created = { uid: crypto.randomUUID(), secret: newCode() };
     await writeAccount(created);
     return created;
@@ -71,9 +67,16 @@ function account(): Promise<Account> {
   return accountPromise;
 }
 
-/** This install's recovery code, formatted for display. */
-export async function recoveryCode(): Promise<string> {
-  return formatCode((await account()).secret);
+/** The saved identity, if this install ever made one (never creates one). */
+export async function savedAccount(): Promise<Account | null> {
+  const saved = await readAccount();
+  return isAccount(saved) ? saved : null;
+}
+
+/** Switches this install to an identity from a backup file, so 4-8Live keeps the same player. */
+export async function adoptAccount(next: Account): Promise<void> {
+  await writeAccount(next);
+  accountPromise = Promise.resolve(next);
 }
 
 async function api(path: string, init: RequestInit): Promise<Response> {
@@ -87,32 +90,12 @@ async function api(path: string, init: RequestInit): Promise<Response> {
     }
     return res;
   } catch (e) {
-    if (e instanceof DOMException && e.name === "AbortError") throw new Error("The sync server took too long to answer.");
-    if (e instanceof TypeError) throw new Error("Couldn't reach the sync server. Check your connection.");
+    if (e instanceof DOMException && e.name === "AbortError") throw new Error("4-8Live took too long to answer.");
+    if (e instanceof TypeError) throw new Error("Couldn't reach 4-8Live. Check your connection.");
     throw e;
   } finally {
     clearTimeout(timer);
   }
-}
-
-/**
- * Looks up the basket saved under a recovery code. On success this install
- * switches to that account and the saved app state is returned; the caller
- * replaces local data with it.
- */
-export async function restoreFromCode(input: string): Promise<AppData> {
-  const code = normalizeCode(input);
-  if (!code) throw new Error("That doesn't look like a recovery code. It has 25 letters and numbers.");
-  const res = await api("/v1/recover", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
-  });
-  const { uid, state } = (await res.json()) as { uid: string; state: AppData };
-  const restored = { uid, secret: code };
-  await writeAccount(restored);
-  accountPromise = Promise.resolve(restored);
-  return state;
 }
 
 function goalSummary(game: Game) {
@@ -164,21 +147,21 @@ function completionRecord(game: Game) {
 }
 
 /**
- * Sends the full private state, the public player snapshot and any completed
- * games still in the outbox, in one request. Returns the outbox ids that were
- * handled, so the caller can clear them.
+ * Uploads the public player snapshot and any completed games still in the
+ * outbox, in one request. Returns the outbox ids that were handled, so the
+ * caller can clear them.
  */
-export async function pushSync(data: AppData): Promise<string[]> {
+export async function pushReport(data: AppData): Promise<string[]> {
   const { uid, secret } = await account();
   const completed = new Map(data.games.filter((g) => g.completedAt !== null).map((g) => [g.id, g]));
-  // The API takes up to 50 per request; any extra go in the next sync.
+  // The API takes up to 50 per request; any extra go in the next upload.
   const toSend = data.outbox.filter((id) => completed.has(id)).slice(0, 50);
   const completions = toSend.map((id) => completionRecord(completed.get(id)!));
 
-  await api("/v1/sync", {
+  await api("/v1/report", {
     method: "POST",
     headers: { Authorization: `Bearer ${uid}.${secret}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ state: data, player: playerSnapshot(data), completions }),
+    body: JSON.stringify({ player: playerSnapshot(data), completions }),
   });
   // Sent ids are done, and so are ids whose game is gone or no longer completed.
   const sent = new Set(toSend);

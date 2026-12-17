@@ -11,12 +11,28 @@
   let {
     onclose,
     ontwitch,
-    onrecovery,
+    onimport,
   }: {
     onclose: () => void;
     ontwitch: () => void;
-    onrecovery: () => void;
+    onimport: () => void;
   } = $props();
+
+  let exportMsg = $state<{ ok: boolean; text: string } | null>(null);
+  let exporting = $state(false);
+
+  async function exportBackup() {
+    if (exporting) return;
+    exporting = true;
+    exportMsg = null;
+    try {
+      if (await app.exportBackup()) exportMsg = { ok: true, text: "Backup saved." };
+    } catch (e) {
+      exportMsg = { ok: false, text: `Couldn't save the backup. ${e instanceof Error ? e.message : String(e)}` };
+    } finally {
+      exporting = false;
+    }
+  }
 
   const isLinux = /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
 </script>
@@ -29,10 +45,20 @@
 {/snippet}
 
 <Sheet title="Settings" {onclose}>
-  <div class="flab">Sync</div>
-  <div class="row">
-    <span class="txt"><span>{syncTip(app.syncStatus, app.syncError)}</span></span>
-    <SyncPill />
+  <div class="flab">Connection</div>
+  <div class="group">
+    <div class="row">
+      <span class="txt"><span>{syncTip(app.syncStatus, app.syncError)}</span></span>
+      <SyncPill />
+    </div>
+    {#if syncConfigured}
+      {@render toggle(
+        app.prefs.liveConnected,
+        "Connect to 4-8Live",
+        "Share your Twitch name, current games and goal progress, and games you complete, with 4-8Live stream overlays.",
+        (v) => app.setLiveConnected(v),
+      )}
+    {/if}
   </div>
 
   <div class="flab gap">Twitch</div>
@@ -94,19 +120,13 @@
       On Linux they need an X11 session; Wayland doesn't allow global shortcuts.{/if}
   </p>
 
-  {#if syncConfigured}
-    <div class="flab gap">Recovery code</div>
-    {#if !app.data.codeSaved}
-      <button class="nudge" onclick={onrecovery}>
-        <Icon name="key" size={16} />
-        <span><b>Save your recovery code</b>It's how you get your basket back on a new computer.</span>
-      </button>
-    {/if}
-    <div class="row">
-      <span class="txt"><span>Restore your basket on a new computer or after reinstalling.</span></span>
-      <button class="btn ghost sm" onclick={onrecovery}><Icon name="key" />View code</button>
-    </div>
-  {/if}
+  <div class="flab gap">Backup</div>
+  <div class="row">
+    <span class="txt"><span>Save your basket to a file, or load one to move it to another computer.</span></span>
+    <button class="btn ghost sm" disabled={exporting} onclick={exportBackup}><Icon name="download" />Export</button>
+    <button class="btn ghost sm" onclick={onimport}><Icon name="upload" />Import</button>
+  </div>
+  {#if exportMsg}<p class="note" class:bad={!exportMsg.ok} role="status">{exportMsg.text}</p>{/if}
 
   {#snippet actions()}
     <button class="btn primary" onclick={onclose}>Done</button>
@@ -173,6 +193,9 @@
     color: var(--faint);
     margin-top: 6px;
   }
+  .note.bad {
+    color: var(--danger);
+  }
 
   /* iOS-style switch on a native checkbox (keeps keyboard + screen reader support) */
   .switch {
@@ -205,29 +228,4 @@
     transform: translateX(16px);
   }
 
-  .nudge {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    text-align: left;
-    font-size: 12px;
-    color: var(--muted);
-    background: var(--high-bg);
-    border: 1px solid color-mix(in srgb, var(--high) 35%, transparent);
-    border-radius: 8px;
-    padding: 9px 12px;
-    margin-bottom: 6px;
-  }
-  .nudge :global(svg) {
-    color: var(--high);
-  }
-  .nudge b {
-    display: block;
-    color: var(--text);
-    font-size: 13px;
-  }
-  .nudge:hover {
-    border-color: var(--high);
-  }
 </style>

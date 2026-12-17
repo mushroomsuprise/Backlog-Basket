@@ -1,10 +1,9 @@
 <script lang="ts">
   import { cleanTwitchInput, isValidTwitch } from "../../lib/logic";
   import { app } from "../../lib/store.svelte";
-  import { syncConfigured } from "../../lib/sync";
   import { SLOT_COUNT } from "../../lib/types";
   import Icon from "../Icon.svelte";
-  import RestoreSheet from "../panel/RestoreSheet.svelte";
+  import ImportSheet from "../panel/ImportSheet.svelte";
   import FillBasket from "./FillBasket.svelte";
   import PickThree from "./PickThree.svelte";
   import TwitchStep from "./TwitchStep.svelte";
@@ -60,10 +59,8 @@
   <div class="footer">
     {#if step > 0}
       <button class="btn ghost" onclick={() => (step -= 1)}>Back</button>
-    {:else if syncConfigured}
-      <button class="btn ghost" onclick={() => (restoring = true)}><Icon name="key" />I have a recovery code</button>
     {:else}
-      <span></span>
+      <button class="btn ghost" onclick={() => (restoring = true)}><Icon name="upload" />Import a backup</button>
     {/if}
     <button class="btn primary" disabled={!canNext} onclick={next}>
       {#if step === 0}Get started{:else if step < 3}Next{:else}<Icon name="check" />Finish setup{/if}
@@ -72,7 +69,7 @@
 </div>
 
 {#if restoring}
-  <RestoreSheet onclose={() => (restoring = false)} replacing={app.games.length > 0} />
+  <ImportSheet onclose={() => (restoring = false)} replacing={app.games.length > 0} />
 {/if}
 
 <style>

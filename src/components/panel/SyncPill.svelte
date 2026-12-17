@@ -2,12 +2,12 @@
   import type { SyncStatus } from "../../lib/sync";
 
   const LABELS = {
-    local: { text: "Local only", tone: "muted", tip: "Cloud sync is not configured; data is saved on this computer only." },
-    connecting: { text: "Connecting", tone: "accent", tip: "Connecting to the sync server…" },
-    syncing: { text: "Syncing", tone: "accent", tip: "Sending changes…" },
-    synced: { text: "Synced", tone: "green", tip: "All changes saved to the cloud." },
-    offline: { text: "Offline", tone: "amber", tip: "Changes are saved locally and will sync when you're back online." },
-    error: { text: "Sync error", tone: "red", tip: "" },
+    off: { text: "Offline", tone: "muted", tip: "Your basket is saved on this computer only." },
+    connecting: { text: "Connecting", tone: "accent", tip: "Connecting to 4-8Live…" },
+    syncing: { text: "Uploading", tone: "accent", tip: "Sending your games to 4-8Live…" },
+    synced: { text: "Connected", tone: "green", tip: "Connected to 4-8Live. Your current and completed games are shared." },
+    "no-network": { text: "No internet", tone: "amber", tip: "Changes are saved on this computer and will upload when you're back online." },
+    error: { text: "Upload error", tone: "red", tip: "" },
   } as const;
 
   /** One-line explanation of a sync status. */

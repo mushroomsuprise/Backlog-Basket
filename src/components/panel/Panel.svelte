@@ -1,6 +1,5 @@
 <script lang="ts">
   import { app } from "../../lib/store.svelte";
-  import { syncConfigured } from "../../lib/sync";
   import Icon from "../Icon.svelte";
   import TwitchGlyph from "../TwitchGlyph.svelte";
   import ChangeGame from "./ChangeGame.svelte";
@@ -8,8 +7,7 @@
   import GoalCard from "./GoalCard.svelte";
   import GoalEditor from "./GoalEditor.svelte";
   import ManageList from "./ManageList.svelte";
-  import RecoverySheet from "./RecoverySheet.svelte";
-  import RestoreSheet from "./RestoreSheet.svelte";
+  import ImportSheet from "./ImportSheet.svelte";
   import SettingsSheet from "./SettingsSheet.svelte";
 
   type SheetState =
@@ -18,23 +16,20 @@
     | { kind: "manage" }
     | { kind: "settings" }
     | { kind: "twitch"; fromSettings?: boolean }
-    | { kind: "recovery"; fromSettings?: boolean }
-    | { kind: "restore"; fromSettings?: boolean }
+    | { kind: "import"; fromSettings?: boolean }
     | null;
 
   let sheet = $state<SheetState>(null);
   // Sheets opened from Settings go back to Settings when closed.
   const close = () => (sheet = sheet && "fromSettings" in sheet && sheet.fromSettings ? { kind: "settings" } : null);
 
-  // Dot on the gear when something in Settings needs attention.
+  // Dot on the gear when the 4-8Live upload needs attention.
   const attention = $derived(
     app.syncStatus === "error"
-      ? { tone: "red", why: "Sync error" }
-      : app.syncStatus === "offline"
-        ? { tone: "amber", why: "Offline" }
-        : syncConfigured && !app.data.codeSaved
-          ? { tone: "amber", why: "Save your recovery code" }
-          : null,
+      ? { tone: "red", why: "4-8Live upload error" }
+      : app.syncStatus === "no-network"
+        ? { tone: "amber", why: "No internet" }
+        : null,
   );
 
   const stats = $derived(app.stats);
@@ -109,12 +104,10 @@
   <SettingsSheet
     onclose={close}
     ontwitch={() => (sheet = { kind: "twitch", fromSettings: true })}
-    onrecovery={() => (sheet = { kind: "recovery", fromSettings: true })}
+    onimport={() => (sheet = { kind: "import", fromSettings: true })}
   />
-{:else if sheet?.kind === "recovery"}
-  <RecoverySheet onclose={close} onrestore={() => (sheet = { kind: "restore", fromSettings: sheet?.kind === "recovery" && sheet.fromSettings })} />
-{:else if sheet?.kind === "restore"}
-  <RestoreSheet onclose={close} replacing />
+{:else if sheet?.kind === "import"}
+  <ImportSheet onclose={close} replacing />
 {/if}
 
 <style>
