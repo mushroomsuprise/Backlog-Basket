@@ -9,7 +9,7 @@
   const games = $derived(picks.map((id) => app.byId(id)).filter((g): g is Game => !!g));
 </script>
 
-<div class="label"><Icon name="flag" />Step 3 of 3</div>
+<div class="label"><Icon name="flag" />Step 4 of 4</div>
 <h2 style="margin-top:6px">Your Twitch channel</h2>
 <p class="sub">Your goals sync under this name so your stream and chat can follow along.</p>
 

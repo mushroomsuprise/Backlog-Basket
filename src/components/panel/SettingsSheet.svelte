@@ -20,6 +20,7 @@
 
   let exportMsg = $state<{ ok: boolean; text: string } | null>(null);
   let exporting = $state(false);
+  let confirmReset = $state(false);
 
   async function exportBackup() {
     if (exporting) return;
@@ -128,6 +129,28 @@
   </div>
   {#if exportMsg}<p class="note" class:bad={!exportMsg.ok} role="status">{exportMsg.text}</p>{/if}
 
+  <div class="flab gap">Start from scratch</div>
+  {#if !confirmReset}
+    <div class="row">
+      <span class="txt"><span>Erase your list, goals and history on this computer and run setup again.</span></span>
+      <button class="btn ghost sm danger" onclick={() => (confirmReset = true)}>Start from scratch</button>
+    </div>
+  {:else}
+    <div class="confirm" role="alert">
+      <b>Erase everything and start over?</b>
+      <span>
+        This deletes all {app.games.length} game{app.games.length === 1 ? "" : "s"} in your list, their goals and your
+        completed history, and can't be undone. Export a backup first if you might want them back.
+      </span>
+      <div class="confirm-actions">
+        <button class="btn ghost sm" disabled={exporting} onclick={exportBackup}><Icon name="download" />Export backup</button>
+        <span class="spacer"></span>
+        <button class="btn ghost sm" onclick={() => (confirmReset = false)}>Cancel</button>
+        <button class="btn sm solid-danger" onclick={() => app.resetAll()}>Erase and start over</button>
+      </div>
+    </div>
+  {/if}
+
   {#snippet actions()}
     <button class="btn primary" onclick={onclose}>Done</button>
   {/snippet}
@@ -195,6 +218,45 @@
   }
   .note.bad {
     color: var(--danger);
+  }
+  .danger {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  }
+  .danger:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: var(--danger);
+  }
+  .confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    background: color-mix(in srgb, var(--danger) 8%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .confirm b {
+    color: var(--text);
+    font-size: 13px;
+  }
+  .confirm-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .solid-danger {
+    background: var(--danger);
+    color: #2a0808;
+  }
+  .solid-danger:hover:not(:disabled) {
+    background: #fb8f8f;
   }
 
   /* iOS-style switch on a native checkbox (keeps keyboard + screen reader support) */

@@ -9,9 +9,9 @@
     Turn your pile of unplayed games into three focused goals, and share your progress with your Twitch chat.
   </p>
   <div class="bullets">
-    <div><b><Icon name="list" />Fill the basket</b>List games by how big a commitment they are.</div>
-    <div><b><Icon name="target" />Pick three</b>Choose your current focus. Mix it up.</div>
-    <div><b><Icon name="flag" />Track goals</b>Set steps per game and tick them off as you play.</div>
+    <div><b><Icon name="list" />List your backlog</b>Everything you want to play, in one list.</div>
+    <div><b><Icon name="swap" />Sort it</b>Low or high commitment, one game at a time.</div>
+    <div><b><Icon name="target" />Pick three</b>Choose your focus and track goals as you play.</div>
   </div>
 </div>
 

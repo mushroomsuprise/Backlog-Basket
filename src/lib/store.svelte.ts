@@ -15,6 +15,8 @@ function normalize(raw: Partial<AppData> | null): AppData {
   // Left over from cloud-backup versions; no longer used.
   delete (data as Partial<AppData> & { codeSaved?: unknown }).codeSaved;
   data.games = Array.isArray(raw.games) ? raw.games : [];
+  // Sorting only happens during setup; a finished setup never keeps the flag.
+  if (data.setupComplete) for (const g of data.games) delete g.unsorted;
   data.outbox = Array.isArray(raw.outbox) ? raw.outbox : [];
   const active = Array.isArray(raw.active) ? raw.active.slice(0, SLOT_COUNT) : [];
   while (active.length < SLOT_COUNT) active.push(null);
@@ -269,25 +271,72 @@ class AppStore {
     this.commit();
   }
 
+  /**
+   * "Start from scratch": erases the basket, goals, history and Twitch name on
+   * this computer and sends the app back to setup. Window and 4-8Live settings
+   * stay, and so does the 4-8Live identity, so the next setup updates the same
+   * player instead of making a new one.
+   */
+  resetAll(): void {
+    if (this.#syncTimer) clearTimeout(this.#syncTimer);
+    this.#syncTimer = null;
+    this.data = emptyData();
+    this.prefs.shortcuts = {};
+    this.savePrefs();
+    this.lastCompleted = null;
+    this.pulse = null;
+    this.syncError = null;
+    this.syncStatus = this.liveConnected ? "connecting" : "off";
+    this.commit();
+  }
+
   /* ---------- basket ---------- */
 
-  /** Returns an error message, or null when the game was added. */
-  addGame(title: string, category: Category): string | null {
+  /**
+   * Returns an error message, or null when the game was added. A null category
+   * adds it unsorted, for setup's sorting step.
+   */
+  addGame(title: string, category: Category | null): string | null {
     const t = title.trim().replace(/\s+/g, " ");
     if (!t) return "Enter a game name.";
     if (t.length > 120) return "That name is too long.";
     const dupe = this.openGames.find((g) => g.title.toLowerCase() === t.toLowerCase());
     if (dupe) return `"${dupe.title}" is already in your basket.`;
-    this.data.games.push({
+    const game: Game = {
       id: newId(),
       title: t,
-      category,
+      category: category ?? "low",
       addedAt: Date.now(),
       goal: null,
       completedAt: null,
-    });
+    };
+    if (category === null) game.unsorted = true;
+    this.data.games.push(game);
     this.commit();
     return null;
+  }
+
+  /** Games added during setup that still need a low/high answer, oldest first. */
+  get unsortedGames(): Game[] {
+    return this.openGames.filter((g) => g.unsorted);
+  }
+
+  /** Files a game as low or high commitment (setup's sorting step, or moving it afterwards). */
+  sortGame(id: string, category: Category): void {
+    const game = this.byId(id);
+    if (!game) return;
+    game.category = category;
+    delete game.unsorted;
+    this.commit();
+  }
+
+  /** Puts games back in the sorting queue (undo, or "sort again"). */
+  unsortGames(ids: string[]): void {
+    for (const id of ids) {
+      const game = this.byId(id);
+      if (game) game.unsorted = true;
+    }
+    this.commit();
   }
 
   removeGame(id: string): void {

@@ -27,6 +27,11 @@ export interface Game {
   goal: Goal | null;
   /** Epoch ms when marked complete, or null while still in the basket. */
   completedAt: number | null;
+  /**
+   * Added during setup and not yet sorted into low/high (`category` is only a
+   * placeholder until then). Setup can't finish while any game has this set.
+   */
+  unsorted?: true;
 }
 
 export interface AppData {

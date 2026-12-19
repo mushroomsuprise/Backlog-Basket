@@ -7,7 +7,12 @@
     category,
     placeholder = "Add a game…",
     autofocus = false,
-  }: { category: Category; placeholder?: string; autofocus?: boolean } = $props();
+  }: {
+    /** null adds the game unsorted (setup sorts it into low/high afterwards). */
+    category: Category | null;
+    placeholder?: string;
+    autofocus?: boolean;
+  } = $props();
 
   let value = $state("");
   let error = $state<string | null>(null);
@@ -23,6 +28,23 @@
     if (!error) value = "";
     input.focus();
   }
+
+  /** Pasting a multi-line list (one game per line) adds every line at once. */
+  function paste(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData("text") ?? "";
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+      .filter(Boolean);
+    if (lines.length < 2) return;
+    e.preventDefault();
+    const skipped = lines.filter((l) => app.addGame(l, category) !== null).length;
+    const added = lines.length - skipped;
+    error = skipped
+      ? `Added ${added} game${added === 1 ? "" : "s"}; skipped ${skipped} already in your list or too long.`
+      : null;
+    value = "";
+  }
 </script>
 
 <form class="addrow" onsubmit={submit}>
@@ -30,6 +52,7 @@
     bind:this={input}
     bind:value
     oninput={() => (error = null)}
+    onpaste={paste}
     {placeholder}
     maxlength="120"
     aria-label={placeholder}
