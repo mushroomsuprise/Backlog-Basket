@@ -1,7 +1,7 @@
 /**
  * Backlog Basket API: a Cloudflare Worker in front of a D1 database.
  *
- *   POST /v1/report                (auth) save the public snapshot and new completions (current app)
+ *   POST /v1/report                (auth) save the public snapshot and new completions, drop removed ones (current app)
  *   POST /v1/sync                  (auth) same, plus the full app state as a backup (older app versions)
  *   POST /v1/recover               body { code }: returns { uid, state } for that recovery code (older apps)
  *   DELETE /v1/account             (auth) delete everything stored for this uid (disconnecting in the app)
@@ -215,7 +215,7 @@ async function writeUpload(req: Request, env: Env, withState: boolean): Promise<
   const { uid, hash } = await authenticate(req);
   const body = await readBody(req);
   check(
-    onlyKeys(body, withState ? ["state", "player", "completions"] : ["player", "completions"]),
+    onlyKeys(body, withState ? ["state", "player", "completions"] : ["player", "completions", "removed"]),
     "Unexpected fields in body.",
   );
 
@@ -235,6 +235,14 @@ async function writeUpload(req: Request, env: Env, withState: boolean): Promise<
     `completions: at most ${MAX_COMPLETIONS_PER_SYNC} per request.`,
   );
   const completions = rawCompletions.map((c, i) => parseCompletion(c, i, now));
+
+  // Finished games the user has since removed from the app.
+  const removed = body.removed ?? [];
+  check(
+    Array.isArray(removed) && removed.length <= MAX_COMPLETIONS_PER_SYNC,
+    `removed: at most ${MAX_COMPLETIONS_PER_SYNC} per request.`,
+  );
+  check(removed.every((id) => isStr(id, 64) && ID_RE.test(id)), "removed: invalid game id.");
 
   const existing = await env.DB.prepare("SELECT secret_hash FROM users WHERE uid = ?")
     .bind(uid)
@@ -273,6 +281,7 @@ async function writeUpload(req: Request, env: Env, withState: boolean): Promise<
       JSON.stringify(player.stats),
       now,
     ),
+    ...removed.map((id) => env.DB.prepare("DELETE FROM completions WHERE uid = ? AND game_id = ?").bind(uid, id)),
     ...completions.map((c) =>
       env.DB.prepare(
         `INSERT INTO completions (uid, game_id, title, category, twitch_username, twitch_login, goal,

@@ -43,6 +43,8 @@ export interface AppData {
   active: (string | null)[];
   /** Ids of games completed while connected to 4-8Live whose upload is not yet confirmed. */
   outbox: string[];
+  /** Ids of finished games removed while connected, whose completion still has to be taken off 4-8Live. */
+  removed: string[];
 }
 
 export const SLOT_COUNT = 3;
@@ -61,5 +63,6 @@ export function emptyData(): AppData {
     games: [],
     active: Array(SLOT_COUNT).fill(null),
     outbox: [],
+    removed: [],
   };
 }

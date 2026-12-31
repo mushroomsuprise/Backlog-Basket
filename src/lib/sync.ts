@@ -193,23 +193,25 @@ function completionRecord(game: Game) {
 }
 
 /**
- * Uploads the public player snapshot and any completed games still in the
- * outbox, in one request. Returns the outbox ids that were handled, so the
- * caller can clear them.
+ * Uploads the public player snapshot, any completed games still in the outbox,
+ * and the ids of finished games that were removed, in one request. Returns the
+ * outbox and removed ids that were handled, so the caller can clear them.
  */
-export async function pushReport(data: AppData): Promise<string[]> {
+export async function pushReport(data: AppData): Promise<{ outbox: string[]; removed: string[] }> {
   const { uid, secret } = await account();
   const completed = new Map(data.games.filter((g) => g.completedAt !== null).map((g) => [g.id, g]));
   // The API takes up to 50 per request; any extra go in the next upload.
   const toSend = data.outbox.filter((id) => completed.has(id)).slice(0, 50);
   const completions = toSend.map((id) => completionRecord(completed.get(id)!));
 
+  const removed = data.removed.slice(0, 50);
+
   await api("/v1/report", {
     method: "POST",
     headers: { Authorization: `Bearer ${uid}.${secret}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ player: playerSnapshot(data), completions }),
+    body: JSON.stringify({ player: playerSnapshot(data), completions, ...(removed.length ? { removed } : {}) }),
   });
   // Sent ids are done, and so are ids whose game is gone or no longer completed.
   const sent = new Set(toSend);
-  return data.outbox.filter((id) => sent.has(id) || !completed.has(id));
+  return { outbox: data.outbox.filter((id) => sent.has(id) || !completed.has(id)), removed };
 }

@@ -27,6 +27,7 @@ function normalize(raw: Partial<AppData> | null): AppData {
   // Sorting only happens during setup; a finished setup never keeps the flag.
   if (data.setupComplete) for (const g of data.games) delete g.unsorted;
   data.outbox = Array.isArray(raw.outbox) ? raw.outbox : [];
+  data.removed = Array.isArray(raw.removed) ? raw.removed : [];
   const active = Array.isArray(raw.active) ? raw.active.slice(0, SLOT_COUNT) : [];
   while (active.length < SLOT_COUNT) active.push(null);
   const ids = new Set(data.games.map((g) => g.id));
@@ -145,6 +146,7 @@ class AppStore {
     } else {
       // Completions that never got uploaded must not appear after a later reconnect.
       this.data.outbox = [];
+      this.data.removed = []; // the whole 4-8Live record is deleted anyway
       void writeData($state.snapshot(this.data) as AppData);
       this.#deletePending = true;
       this.syncStatus = "deleting";
@@ -287,11 +289,12 @@ class AppStore {
 
   private async upload(): Promise<void> {
     this.syncStatus = "syncing";
-    const handled = new Set(await pushReport($state.snapshot(this.data) as AppData));
-    if (handled.size) {
-      this.data.outbox = this.data.outbox.filter((x) => !handled.has(x));
+    const handled = await pushReport($state.snapshot(this.data) as AppData);
+    if (handled.outbox.length || handled.removed.length) {
+      this.data.outbox = this.data.outbox.filter((x) => !handled.outbox.includes(x));
+      this.data.removed = this.data.removed.filter((x) => !handled.removed.includes(x));
       void writeData($state.snapshot(this.data) as AppData);
-      if (this.data.outbox.length) this.#syncAgain = true;
+      if (this.data.outbox.length || this.data.removed.length) this.#syncAgain = true;
     }
     if (this.liveConnected) this.syncStatus = "synced";
   }
@@ -322,7 +325,7 @@ class AppStore {
   resetAll(): void {
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
     this.#syncTimer = null;
-    this.data = emptyData();
+    this.data = { ...emptyData(), removed: this.data.removed };
     this.prefs.shortcuts = {};
     this.savePrefs();
     this.lastCompleted = null;
@@ -381,8 +384,13 @@ class AppStore {
     this.commit();
   }
 
-  /** Removes a game whatever its state: waiting, active (its slot is left empty) or finished. */
+  /**
+   * Removes a game whatever its state: waiting, active (its slot is left empty)
+   * or finished (its completion also comes off 4-8Live).
+   */
   removeGame(id: string): void {
+    // Even if it's still in the outbox: an upload in progress may already include it.
+    if (this.liveConnected && this.byId(id)?.completedAt != null) this.data.removed.push(id);
     this.data.active = this.data.active.map((x) => (x === id ? null : x));
     if (this.lastCompleted?.gameId === id) this.lastCompleted = null;
     this.data.games = this.data.games.filter((g) => g.id !== id);
