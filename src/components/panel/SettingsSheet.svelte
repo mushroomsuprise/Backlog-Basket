@@ -21,6 +21,7 @@
   let exportMsg = $state<{ ok: boolean; text: string } | null>(null);
   let exporting = $state(false);
   let confirmReset = $state(false);
+  let confirmDisconnect = $state(false);
 
   async function exportBackup() {
     if (exporting) return;
@@ -41,7 +42,16 @@
 {#snippet toggle(checked: boolean, label: string, hint: string, onchange: (v: boolean) => void)}
   <label class="row toggle-row">
     <span class="txt"><b>{label}</b><span>{hint}</span></span>
-    <input type="checkbox" class="switch" {checked} onchange={(e) => onchange(e.currentTarget.checked)} />
+    <input
+      type="checkbox"
+      class="switch"
+      {checked}
+      onchange={(e) => {
+        onchange(e.currentTarget.checked);
+        // Show the saved value again if the change is waiting for a confirmation.
+        e.currentTarget.checked = checked;
+      }}
+    />
   </label>
 {/snippet}
 
@@ -57,8 +67,28 @@
         app.prefs.liveConnected,
         "Connect to 4-8Live",
         "Share your Twitch name, current games and goal progress, and games you complete, with 4-8Live stream overlays.",
-        (v) => app.setLiveConnected(v),
+        (v) => (v ? app.setLiveConnected(true) : (confirmDisconnect = true)),
       )}
+      {#if confirmDisconnect}
+        <div class="confirm" role="alert">
+          <b>Disconnect and delete your 4-8Live data?</b>
+          <span>
+            This deletes your Twitch name, current games and completed games from 4-8Live, and can't be undone.
+            Reconnecting won't bring back completed games. Your basket on this computer stays as it is.
+          </span>
+          <div class="confirm-actions">
+            <span class="spacer"></span>
+            <button class="btn ghost sm" onclick={() => (confirmDisconnect = false)}>Cancel</button>
+            <button
+              class="btn sm solid-danger"
+              onclick={() => {
+                confirmDisconnect = false;
+                app.setLiveConnected(false);
+              }}>Disconnect and delete</button
+            >
+          </div>
+        </div>
+      {/if}
     {/if}
   </div>
 

@@ -8,10 +8,13 @@
     synced: { text: "Connected", tone: "green", tip: "Connected to 4-8Live. Your current and completed games are shared." },
     "no-network": { text: "No internet", tone: "amber", tip: "Changes are saved on this computer and will upload when you're back online." },
     error: { text: "Upload error", tone: "red", tip: "" },
+    deleting: { text: "Deleting", tone: "accent", tip: "Disconnected. Deleting your data from 4-8Live…" },
+    "delete-waiting": { text: "Delete pending", tone: "amber", tip: "Disconnected. Your data isn't deleted from 4-8Live yet; the app will keep trying." },
   } as const;
 
   /** One-line explanation of a sync status. */
   export function syncTip(status: SyncStatus, error: string | null): string {
+    if (status === "delete-waiting") return `${LABELS[status].tip} ${error ?? ""}`.trim();
     return status === "error" ? `Retrying soon. ${error ?? ""}`.trim() : LABELS[status].tip;
   }
 </script>

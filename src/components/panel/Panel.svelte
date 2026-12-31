@@ -29,7 +29,9 @@
       ? { tone: "red", why: "4-8Live upload error" }
       : app.syncStatus === "no-network"
         ? { tone: "amber", why: "No internet" }
-        : null,
+        : app.syncStatus === "delete-waiting"
+          ? { tone: "amber", why: "4-8Live data not deleted yet" }
+          : null,
   );
 
   const stats = $derived(app.stats);

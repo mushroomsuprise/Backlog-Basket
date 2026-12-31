@@ -1,7 +1,16 @@
 import { advanceGoal, blockReason, goalProgress, newId, randomItem, undoGoal, withinLastWeek } from "./logic";
 import { saveBackup, type Backup } from "./backup";
 import { defaultPrefs, readData, readPrefs, writeData, writePrefs, type Prefs } from "./persist";
-import { adoptAccount, pushReport, savedAccount, syncConfigured, type SyncStatus } from "./sync";
+import {
+  adoptAccount,
+  deletePending,
+  hasPendingDeletes,
+  pushReport,
+  retireAccount,
+  savedAccount,
+  syncConfigured,
+  type SyncStatus,
+} from "./sync";
 import { applyWindowPrefs } from "./window";
 import { emptyData, SLOT_COUNT, type AppData, type Category, type Game, type Goal } from "./types";
 
@@ -37,11 +46,15 @@ class AppStore {
   pulse = $state<{ gameId: string; n: number } | null>(null);
   /** Slot that was just emptied by completing a game, for the celebration card. */
   /** `autoPicked` is the id of the game the auto-pick setting put in that slot, if any. */
-  lastCompleted = $state<{ slot: number; title: string; autoPicked?: string } | null>(null);
+  lastCompleted = $state<{ slot: number; gameId: string; title: string; autoPicked?: string } | null>(null);
 
   #syncTimer: ReturnType<typeof setTimeout> | null = null;
   #syncing = false;
   #syncAgain = false;
+  /** Settles once a disconnect has queued the old identity for deletion. */
+  #retiring: Promise<void> = Promise.resolve();
+  /** Uploaded data still has to be deleted from 4-8Live. */
+  #deletePending = false;
 
   /* ---------- derived ---------- */
 
@@ -100,25 +113,27 @@ class AppStore {
   /* ---------- lifecycle ---------- */
 
   async load(): Promise<void> {
-    const [data, prefs] = await Promise.all([readData(), readPrefs()]);
+    const [data, prefs, deletePending] = await Promise.all([readData(), readPrefs(), hasPendingDeletes()]);
     this.data = normalize(data);
     this.prefs = prefs;
+    this.#deletePending = deletePending;
     this.loaded = true;
     window.addEventListener("online", () => {
-      if (this.liveConnected) this.scheduleSync(0);
+      this.scheduleSync(0);
     });
     window.addEventListener("offline", () => {
       if (this.liveConnected) this.syncStatus = "no-network";
     });
-    if (this.liveConnected) {
-      this.syncStatus = "connecting";
-      if (this.data.setupComplete) this.scheduleSync(0);
-    }
+    if (this.liveConnected) this.syncStatus = "connecting";
+    if (this.#deletePending || this.data.setupComplete) this.scheduleSync(0);
   }
 
-  /** Turns the 4-8Live upload on or off. The basket itself always stays local. */
+  /**
+   * Turns the 4-8Live upload on or off. Turning it off also deletes everything
+   * 4-8Live stores for this install. The basket itself always stays local.
+   */
   setLiveConnected(on: boolean): void {
-    if (!syncConfigured) return;
+    if (!syncConfigured || on === this.prefs.liveConnected) return;
     this.prefs.liveConnected = on;
     this.savePrefs();
     this.syncError = null;
@@ -128,7 +143,13 @@ class AppStore {
       this.syncStatus = "connecting";
       if (this.data.setupComplete) this.scheduleSync(0);
     } else {
-      this.syncStatus = "off";
+      // Completions that never got uploaded must not appear after a later reconnect.
+      this.data.outbox = [];
+      void writeData($state.snapshot(this.data) as AppData);
+      this.#deletePending = true;
+      this.syncStatus = "deleting";
+      this.#retiring = this.#retiring.then(retireAccount);
+      this.scheduleSync(0);
     }
   }
 
@@ -208,43 +229,41 @@ class AppStore {
   }
 
   private scheduleSync(delay = SYNC_DELAY_MS): void {
-    if (!this.liveConnected) return;
+    if (!this.liveConnected && !this.#deletePending) return;
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
     this.#syncTimer = setTimeout(() => void this.sync(), delay);
   }
 
+  /** Finishes any pending 4-8Live delete, then uploads (when connected). One run at a time. */
   private async sync(): Promise<void> {
     if (this.#syncing) {
       this.#syncAgain = true;
       return;
     }
-    if (!this.liveConnected) return;
-    if (!navigator.onLine) {
-      this.syncStatus = "no-network";
-      return;
-    }
+    if (!this.liveConnected && !this.#deletePending) return;
     this.#syncing = true;
-    this.syncStatus = "syncing";
     try {
-      const snapshot = $state.snapshot(this.data) as AppData;
-      const handled = new Set(await pushReport(snapshot));
-      if (handled.size) {
-        this.data.outbox = this.data.outbox.filter((x) => !handled.has(x));
-        void writeData($state.snapshot(this.data) as AppData);
-        if (this.data.outbox.length) this.#syncAgain = true;
+      await this.refreshDeletePending();
+      if (!navigator.onLine) {
+        this.syncStatus = this.liveConnected ? "no-network" : this.#deletePending ? "delete-waiting" : "off";
+        this.syncError = null;
+        return;
       }
-      this.syncStatus = this.liveConnected ? "synced" : "off";
+      if (this.#deletePending) {
+        if (!this.liveConnected) this.syncStatus = "deleting";
+        await deletePending();
+        await this.refreshDeletePending();
+      }
+      if (this.liveConnected && this.data.setupComplete) await this.upload();
+      if (!this.liveConnected) this.syncStatus = this.#deletePending || this.#syncAgain ? "deleting" : "off";
       this.syncError = null;
     } catch (e) {
-      console.error("4-8Live upload failed", e);
-      if (this.liveConnected) {
-        this.syncStatus = navigator.onLine ? "error" : "no-network";
-        this.syncError = e instanceof Error ? e.message : String(e);
-        // Back off and retry; local data is already safe on disk.
-        this.scheduleSync(30_000);
-      } else {
-        this.syncStatus = "off";
-      }
+      console.error("4-8Live sync failed", e);
+      this.syncError = e instanceof Error ? e.message : String(e);
+      if (this.liveConnected) this.syncStatus = navigator.onLine ? "error" : "no-network";
+      else this.syncStatus = this.#deletePending ? "delete-waiting" : "off";
+      // Back off and retry; local data (and the delete queue) is already safe on disk.
+      this.scheduleSync(30_000);
     } finally {
       this.#syncing = false;
       if (this.#syncAgain) {
@@ -252,6 +271,29 @@ class AppStore {
         this.scheduleSync(0);
       }
     }
+  }
+
+  /** Re-reads the delete queue, waiting for any disconnect that is still adding to it. */
+  private async refreshDeletePending(): Promise<void> {
+    let seen: Promise<void>;
+    let pending: boolean;
+    do {
+      seen = this.#retiring;
+      await seen;
+      pending = await hasPendingDeletes();
+    } while (seen !== this.#retiring);
+    this.#deletePending = pending;
+  }
+
+  private async upload(): Promise<void> {
+    this.syncStatus = "syncing";
+    const handled = new Set(await pushReport($state.snapshot(this.data) as AppData));
+    if (handled.size) {
+      this.data.outbox = this.data.outbox.filter((x) => !handled.has(x));
+      void writeData($state.snapshot(this.data) as AppData);
+      if (this.data.outbox.length) this.#syncAgain = true;
+    }
+    if (this.liveConnected) this.syncStatus = "synced";
   }
 
   /* ---------- backup files ---------- */
@@ -339,8 +381,10 @@ class AppStore {
     this.commit();
   }
 
+  /** Removes a game whatever its state: waiting, active (its slot is left empty) or finished. */
   removeGame(id: string): void {
-    if (this.isActive(id)) return;
+    this.data.active = this.data.active.map((x) => (x === id ? null : x));
+    if (this.lastCompleted?.gameId === id) this.lastCompleted = null;
     this.data.games = this.data.games.filter((g) => g.id !== id);
     this.data.outbox = this.data.outbox.filter((x) => x !== id);
     this.dropShortcut(id);
@@ -400,7 +444,7 @@ class AppStore {
     this.data.active[slot] = null;
     // Only games finished while connected are announced on 4-8Live.
     if (this.liveConnected && !this.data.outbox.includes(game.id)) this.data.outbox.push(game.id);
-    this.lastCompleted = { slot, title: game.title };
+    this.lastCompleted = { slot, gameId: game.id, title: game.title };
     this.dropShortcut(game.id);
     if (this.prefs.autoPick) {
       // candidatesFor applies the max-per-category rule, so the pick always fits.

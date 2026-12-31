@@ -4,6 +4,7 @@
  *   POST /v1/report                (auth) save the public snapshot and new completions (current app)
  *   POST /v1/sync                  (auth) same, plus the full app state as a backup (older app versions)
  *   POST /v1/recover               body { code }: returns { uid, state } for that recovery code (older apps)
+ *   DELETE /v1/account             (auth) delete everything stored for this uid (disconnecting in the app)
  *   GET  /v1/players               public: everyone's current games, newest first
  *        ?login=<twitch>           only players using that Twitch name
  *        ?limit=1..500             default 200
@@ -41,7 +42,7 @@ const GOAL_KEYS = ["title", "kind", "done", "total", "percent", "unit", "next"];
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
   "Access-Control-Max-Age": "86400",
 };
@@ -300,6 +301,31 @@ async function writeUpload(req: Request, env: Env, withState: boolean): Promise<
   return json({ ok: true, updatedAt: now, recorded: completions.map((c) => c.gameId) });
 }
 
+/**
+ * Deletes a user's backup, public player and completions. Succeeds when there
+ * is nothing stored, so the app can safely retry after a lost response.
+ */
+async function deleteAccount(req: Request, env: Env): Promise<Response> {
+  const { uid, hash } = await authenticate(req);
+  const existing = await env.DB.prepare("SELECT secret_hash FROM users WHERE uid = ?")
+    .bind(uid)
+    .first<{ secret_hash: string }>();
+  if (existing && !sameHex(existing.secret_hash, hash)) {
+    throw new HttpError(401, "Wrong secret for this user id.");
+  }
+  if (existing) {
+    // Children first; each statement re-checks ownership inside the write itself.
+    const owned = "uid = (SELECT uid FROM users WHERE uid = ?1 AND secret_hash = ?2)";
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM completions WHERE ${owned}`).bind(uid, hash),
+      env.DB.prepare(`DELETE FROM players WHERE ${owned}`).bind(uid, hash),
+      env.DB.prepare("DELETE FROM users WHERE uid = ?1 AND secret_hash = ?2").bind(uid, hash),
+    ]);
+    publicCache.clear();
+  }
+  return json({ ok: true });
+}
+
 async function recover(req: Request, env: Env): Promise<Response> {
   const body = await readBody(req);
   check(onlyKeys(body, ["code"]) && typeof body.code === "string" && body.code.length <= 64, "Body must be { code }.");
@@ -436,6 +462,7 @@ export default {
       if (route === "POST /v1/report") return await writeUpload(req, env, false);
       if (route === "POST /v1/sync") return await writeUpload(req, env, true);
       if (route === "POST /v1/recover") return await recover(req, env);
+      if (route === "DELETE /v1/account") return await deleteAccount(req, env);
       if (route === "GET /v1/players") return await cachedPublic(url, () => listPlayers(url, env));
       if (route === "GET /v1/completions") return await cachedPublic(url, () => listCompletions(url, env));
       if (route === "GET /") return json({ name: "backlog-basket-api", ok: true });

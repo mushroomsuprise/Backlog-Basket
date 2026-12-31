@@ -11,6 +11,7 @@ import type { AppData } from "./types";
 const FILE = "backlog-basket.json";
 const DATA_KEY = "data";
 const ACCOUNT_KEY = "account";
+const PENDING_DELETES_KEY = "pendingDeletes";
 const PREFS_KEY = "prefs";
 
 export const inTauri = (): boolean =>
@@ -72,8 +73,18 @@ export async function readAccount(): Promise<Account | null> {
   return (await getBackend()).read<Account>(ACCOUNT_KEY);
 }
 
-export async function writeAccount(account: Account): Promise<void> {
+export async function writeAccount(account: Account | null): Promise<void> {
   return (await getBackend()).write(ACCOUNT_KEY, account);
+}
+
+/** Disconnected identities whose data still has to be deleted from 4-8Live. */
+export async function readPendingDeletes(): Promise<Account[]> {
+  const saved = await (await getBackend()).read<Account[]>(PENDING_DELETES_KEY);
+  return Array.isArray(saved) ? saved : [];
+}
+
+export async function writePendingDeletes(accounts: Account[]): Promise<void> {
+  return (await getBackend()).write(PENDING_DELETES_KEY, accounts);
 }
 
 /** Per-device preferences. Kept out of AppData so they don't sync to other computers. */

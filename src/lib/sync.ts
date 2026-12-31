@@ -1,5 +1,5 @@
 import { goalFootline, goalProgress, withinLastWeek } from "./logic";
-import { readAccount, writeAccount, type Account } from "./persist";
+import { readAccount, readPendingDeletes, writeAccount, writePendingDeletes, type Account } from "./persist";
 import type { AppData, Game } from "./types";
 
 /**
@@ -17,6 +17,10 @@ import type { AppData, Game } from "./types";
  * Each install makes a random user id and secret on first upload and keeps
  * them locally; the Worker stores a hash of the secret the first time it sees
  * the id and only accepts writes for that id with the same secret.
+ *
+ * Disconnecting deletes everything 4-8Live stores for the install. The identity
+ * is retired into a saved queue first, so the delete survives being offline or
+ * quitting the app; connecting again starts a new identity.
  */
 
 /** The production 4-8Live API, built into every copy of the app. */
@@ -28,8 +32,19 @@ const TIMEOUT_MS = 15_000;
 
 export const syncConfigured = Boolean(API_URL);
 
-/** "off" = not connected to 4-8Live (the default); "no-network" = connected but the computer is offline. */
-export type SyncStatus = "off" | "connecting" | "syncing" | "synced" | "no-network" | "error";
+/**
+ * "off" = not connected to 4-8Live (the default); "no-network" = connected but the computer is offline.
+ * "deleting" / "delete-waiting" = disconnected, and the uploaded data is being / still has to be deleted.
+ */
+export type SyncStatus =
+  | "off"
+  | "connecting"
+  | "syncing"
+  | "synced"
+  | "no-network"
+  | "error"
+  | "deleting"
+  | "delete-waiting";
 
 /* ---------- install identity ---------- */
 
@@ -77,6 +92,37 @@ export async function savedAccount(): Promise<Account | null> {
 export async function adoptAccount(next: Account): Promise<void> {
   await writeAccount(next);
   accountPromise = Promise.resolve(next);
+}
+
+let queueWrite: Promise<void> = Promise.resolve();
+
+/** Changes the delete queue one update at a time, so overlapping changes can't lose an entry. */
+function updatePendingDeletes(change: (queued: Account[]) => Account[]): Promise<void> {
+  const run = queueWrite.then(async () => writePendingDeletes(change(await readPendingDeletes())));
+  queueWrite = run.catch(() => {});
+  return run;
+}
+
+/** Drops this install's identity and queues its 4-8Live data for deletion. */
+export async function retireAccount(): Promise<void> {
+  const current = accountPromise ? await accountPromise.catch(() => null) : await savedAccount();
+  if (!current) return;
+  // Queue before forgetting it: without the secret the data could never be deleted.
+  await updatePendingDeletes((queued) => [...queued.filter((a) => a.uid !== current.uid), current]);
+  await writeAccount(null);
+  accountPromise = null;
+}
+
+export async function hasPendingDeletes(): Promise<boolean> {
+  return (await readPendingDeletes()).length > 0;
+}
+
+/** Deletes the 4-8Live data of every retired identity. Throws if one fails; it stays queued. */
+export async function deletePending(): Promise<void> {
+  for (const { uid, secret } of await readPendingDeletes()) {
+    await api("/v1/account", { method: "DELETE", headers: { Authorization: `Bearer ${uid}.${secret}` } });
+    await updatePendingDeletes((queued) => queued.filter((a) => a.uid !== uid));
+  }
 }
 
 async function api(path: string, init: RequestInit): Promise<Response> {
