@@ -1,6 +1,9 @@
-# Builds installers for Windows, macOS (Apple Silicon + Intel) and Linux and
-# attaches them to a draft GitHub Release. Run it from the Actions tab, or push
-# a tag like v1.0.0.
+# Builds Backlog Basket for Windows, macOS and Linux, starts the Linux builds on
+# several distros, and puts every file on a draft GitHub Release to check and
+# publish by hand.
+#
+# Run it from the Actions tab, or push a tag that matches the version in
+# src-tauri/tauri.conf.json (v1.0.0 for 1.0.0).
 name: Release
 
 on:
@@ -8,54 +11,286 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+
+# Two runs at once would upload to the same draft.
+concurrency: release
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the app version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in src-tauri/tauri.conf.json."
+            exit 1
+          fi
+          build=true
+          if [[ "$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+            # Publishing a draft creates its tag, which starts this workflow again.
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              echo "::notice::v$version is already published, so there is nothing to build."
+              build=false
+            else
+              echo "::error::v$version is already published. Raise the version in src-tauri/tauri.conf.json to release again."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
-    permissions:
-      contents: write
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    name: Build (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-          - platform: ubuntu-22.04
-            args: ""
-          - platform: windows-latest
-            args: ""
-    runs-on: ${{ matrix.platform }}
+          - name: windows
+            runner: windows-latest
+          - name: macos
+            runner: macos-latest
+            # One app that runs on both Apple Silicon and Intel.
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+          - name: linux
+            runner: ubuntu-latest
+            # Linux builds only run on systems as new as the one they were built
+            # on, so build on the oldest Ubuntu that has WebKitGTK 4.1.
+            container: ubuntu:22.04
+            args: --bundles appimage,deb,rpm
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-
       - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.name == 'linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          apt-get update
+          apt-get install -y build-essential ca-certificates curl file git libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev patchelf wget xdg-utils
 
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
         with:
           node-version: lts/*
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.rust-targets }}
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: src-tauri
+          key: ${{ matrix.container }}
 
       - run: npm ci
 
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Ad-hoc signature. Without any, Apple Silicon calls the downloaded app "damaged".
+          APPLE_SIGNING_IDENTITY: "-"
+          # Containers have no FUSE, which the AppImage tools use otherwise.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build ${{ matrix.args }}
+
+      - name: Collect Windows files
+        if: matrix.name == 'windows'
+        run: |
+          mkdir out
+          cd src-tauri/target/release
+          cp backlog-basket.exe "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_windows_x64_portable.exe"
+          cp bundle/nsis/*_"${VERSION}"_x64-setup.exe "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_windows_x64_setup.exe"
+          cp bundle/msi/*_"${VERSION}"_x64_*.msi "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_windows_x64.msi"
+
+      - name: Collect macOS files
+        if: matrix.name == 'macos'
+        run: |
+          mkdir out
+          cd src-tauri/target/universal-apple-darwin/release/bundle
+          codesign --verify --deep --strict --verbose=2 "macos/Backlog Basket.app"
+          lipo "macos/Backlog Basket.app/Contents/MacOS/backlog-basket" -verify_arch arm64 x86_64
+          # ditto keeps the permissions and signature that a plain zip can lose.
+          ditto -c -k --keepParent "macos/Backlog Basket.app" \
+            "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_macos_universal_portable.zip"
+          cp dmg/*_"${VERSION}"_universal.dmg "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_macos_universal.dmg"
+
+      - name: Collect Linux files
+        if: matrix.name == 'linux'
+        run: |
+          mkdir out
+          cd src-tauri/target/release
+          cp bundle/appimage/*_"${VERSION}"_amd64.AppImage "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_linux_x64_portable.AppImage"
+          tar -czf "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_linux_x64_portable.tar.gz" backlog-basket
+          cp bundle/deb/*_"${VERSION}"_amd64.deb "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_linux_x64.deb"
+          cp bundle/rpm/*-"${VERSION}"-1.x86_64.rpm "$GITHUB_WORKSPACE/out/Backlog-Basket_${VERSION}_linux_x64.rpm"
+
+      - uses: actions/upload-artifact@v7
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: Backlog Basket v__VERSION__
-          releaseBody: Download the installer for your platform below.
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          name: backlog-basket-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  # Installs the Linux builds on real distros and checks that the window opens.
+  # A failure here doesn't hold back the draft; look at it before publishing.
+  test-linux:
+    needs: build
+    name: Test (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", family: deb }
+          - { image: "ubuntu:24.04", family: deb }
+          - { image: "ubuntu:26.04", family: deb }
+          - { image: "debian:12", family: deb }
+          - { image: "debian:13", family: deb }
+          - { image: "fedora:latest", family: fedora }
+          - { image: "opensuse/tumbleweed:latest", family: suse }
+          - { image: "archlinux:latest", family: arch }
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: backlog-basket-linux
+
+      - name: Install
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          case "${{ matrix.family }}" in
+            deb)
+              apt-get update
+              apt-get install -y ./*.deb fonts-dejavu-core xdotool xvfb
+              ;;
+            fedora)
+              dnf install -y ./*.rpm dejavu-sans-fonts xdotool xorg-x11-server-Xvfb
+              ;;
+            suse)
+              zypper --non-interactive install --allow-unsigned-rpm ./*.rpm dejavu-fonts xdotool xorg-x11-server-Xvfb
+              ;;
+            arch)
+              # No Arch package, so this covers the portable .tar.gz.
+              pacman -Syu --noconfirm gtk3 ttf-dejavu webkit2gtk-4.1 xdotool xorg-server-xvfb
+              tar -xzf ./*.tar.gz -C /usr/bin
+              ;;
+          esac
+
+      - name: Open the app
+        env:
+          DISPLAY: ":99"
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          Xvfb :99 -screen 0 1280x1024x24 &
+          sleep 2
+
+          # The window starts hidden and the page shows it once it has loaded, so
+          # a visible window means the whole app came up.
+          opens() {
+            echo "::group::$1"
+            "$@" &
+            local pid=$! ok=1
+            for _ in {1..45}; do
+              kill -0 "$pid" 2>/dev/null || break
+              if xdotool search --onlyvisible --name "Backlog Basket" >/dev/null 2>&1; then ok=0; break; fi
+              sleep 1
+            done
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            # The next check must not find this window.
+            for _ in {1..10}; do
+              xdotool search --onlyvisible --name "Backlog Basket" >/dev/null 2>&1 || break
+              sleep 1
+            done
+            echo "::endgroup::"
+            if (( ok == 0 )); then echo "OK: $1"; else echo "::error::$1 didn't open a window on ${{ matrix.image }}"; fi
+            return "$ok"
+          }
+
+          chmod +x ./*.AppImage
+          failed=0
+          opens /usr/bin/backlog-basket || failed=1
+          opens ./*.AppImage || failed=1
+          exit "$failed"
+
+  release:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: v${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Upload to a draft release
+        run: |
+          cat > notes.md <<'EOF'
+          ## Portable (no install)
+
+          | System | File |
+          | --- | --- |
+          | Windows 10 / 11 | `windows_x64_portable.exe` |
+          | macOS (Apple Silicon and Intel) | `macos_universal_portable.zip` |
+          | Linux, most distros | `linux_x64_portable.AppImage` |
+          | Linux, if the AppImage doesn't start | `linux_x64_portable.tar.gz` (needs WebKitGTK 4.1 installed) |
+
+          ## Installers
+
+          | System | File |
+          | --- | --- |
+          | Windows | `windows_x64_setup.exe` or `windows_x64.msi` |
+          | macOS | `macos_universal.dmg` |
+          | Ubuntu, Debian, Linux Mint, Pop!_OS | `linux_x64.deb` |
+          | Fedora, openSUSE | `linux_x64.rpm` |
+
+          ## First start
+
+          - **Windows:** if SmartScreen appears, choose **More info**, then **Run anyway**.
+          - **macOS:** if the app is blocked, open **System Settings > Privacy & Security** and choose **Open Anyway**.
+          - **Linux AppImage:** make it executable first with `chmod +x`.
+
+          Your basket is saved in your user account's app data folder, not next to the app. To move it to another computer, use **Settings > Backup**.
+          EOF
+
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" != true ]]; then
+              echo "::error::$TAG is already published. Raise the version in src-tauri/tauri.conf.json to release again."
+              exit 1
+            fi
+            # Same version built again: refresh the files and keep any edited notes.
+            gh release edit "$TAG" --draft --target "$GITHUB_SHA"
+          else
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Backlog Basket $TAG" --notes-file notes.md
+          fi
+          gh release upload "$TAG" files/* --clobber
