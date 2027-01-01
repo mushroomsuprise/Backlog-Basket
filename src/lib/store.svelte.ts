@@ -1,4 +1,13 @@
-import { advanceGoal, blockReason, goalProgress, newId, randomItem, undoGoal, withinLastWeek } from "./logic";
+import {
+  advanceGoal,
+  blockReason,
+  goalProgress,
+  isValidTwitch,
+  newId,
+  randomItem,
+  undoGoal,
+  withinLastWeek,
+} from "./logic";
 import { saveBackup, type Backup } from "./backup";
 import { defaultPrefs, readData, readPrefs, writeData, writePrefs, type Prefs } from "./persist";
 import {
@@ -118,6 +127,7 @@ class AppStore {
     this.data = normalize(data);
     this.prefs = prefs;
     this.#deletePending = deletePending;
+    this.requireTwitchForLive();
     this.loaded = true;
     window.addEventListener("online", () => {
       this.scheduleSync(0);
@@ -129,12 +139,39 @@ class AppStore {
     if (this.#deletePending || this.data.setupComplete) this.scheduleSync(0);
   }
 
+  /** 4-8Live lists players by Twitch name, so connecting needs one. Nothing else in the app does. */
+  get hasTwitch(): boolean {
+    return isValidTwitch(this.data.twitchUsername);
+  }
+
+  /**
+   * Turns the connection off if the saved data has no usable Twitch name (reset,
+   * or an imported backup). Unlike setLiveConnected(false) this only stops the
+   * uploads: the user didn't ask to delete anything, so the 4-8Live data and
+   * identity stay.
+   */
+  private requireTwitchForLive(): void {
+    if (!this.prefs.liveConnected || this.hasTwitch) return;
+    this.prefs.liveConnected = false;
+    this.savePrefs();
+    this.syncError = null;
+    this.syncStatus = this.#deletePending ? "deleting" : "off";
+    this.scheduleSync(0); // only does anything if an earlier delete is still pending
+  }
+
+  /** Saves the Twitch name and connects to 4-8Live under it. */
+  connectLive(twitchUsername: string): void {
+    this.setTwitchUsername(twitchUsername);
+    this.setLiveConnected(true);
+  }
+
   /**
    * Turns the 4-8Live upload on or off. Turning it off also deletes everything
    * 4-8Live stores for this install. The basket itself always stays local.
+   * Turning it on does nothing without a Twitch name; use connectLive then.
    */
   setLiveConnected(on: boolean): void {
-    if (!syncConfigured || on === this.prefs.liveConnected) return;
+    if (!syncConfigured || on === this.prefs.liveConnected || (on && !this.hasTwitch)) return;
     this.prefs.liveConnected = on;
     this.savePrefs();
     this.syncError = null;
@@ -313,14 +350,15 @@ class AppStore {
     this.data = normalize(backup.data);
     this.lastCompleted = null;
     this.syncError = null;
+    this.requireTwitchForLive();
     this.commit();
   }
 
   /**
    * "Start from scratch": erases the basket, goals, history and Twitch name on
-   * this computer and sends the app back to setup. Window and 4-8Live settings
-   * stay, and so does the 4-8Live identity, so the next setup updates the same
-   * player instead of making a new one.
+   * this computer, disconnects 4-8Live and sends the app back to setup. Window
+   * settings stay, and so does the 4-8Live identity, so reconnecting later
+   * updates the same player instead of making a new one.
    */
   resetAll(): void {
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
@@ -331,7 +369,7 @@ class AppStore {
     this.lastCompleted = null;
     this.pulse = null;
     this.syncError = null;
-    this.syncStatus = this.liveConnected ? "connecting" : "off";
+    this.requireTwitchForLive();
     this.commit();
   }
 
@@ -401,9 +439,8 @@ class AppStore {
 
   /* ---------- setup ---------- */
 
-  finishSetup(pickedIds: string[], twitchUsername: string): void {
+  finishSetup(pickedIds: string[]): void {
     this.data.active = Array.from({ length: SLOT_COUNT }, (_, i) => pickedIds[i] ?? null);
-    this.data.twitchUsername = twitchUsername;
     this.data.setupComplete = true;
     this.commit();
   }

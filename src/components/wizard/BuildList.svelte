@@ -8,7 +8,7 @@
   const needed = $derived(Math.max(0, SLOT_COUNT - games.length));
 </script>
 
-<div class="label"><Icon name="list" />Step 1 of 4<span class="right">{games.length} in your list</span></div>
+<div class="label"><Icon name="list" />Step 1 of 3<span class="right">{games.length} in your list</span></div>
 <h2 style="margin-top:6px">List your backlog</h2>
 <p class="sub">Add every game you've been meaning to play or finish. No sorting yet, that's the next step.</p>
 

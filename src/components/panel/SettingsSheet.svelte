@@ -14,7 +14,8 @@
     onimport,
   }: {
     onclose: () => void;
-    ontwitch: () => void;
+    /** Opens the Twitch name sheet; `connect` also turns 4-8Live on once a name is saved. */
+    ontwitch: (connect: boolean) => void;
     onimport: () => void;
   } = $props();
 
@@ -67,7 +68,11 @@
         app.prefs.liveConnected,
         "Connect to 4-8Live",
         "Share your Twitch name, current games and goal progress, and games you complete, with 4-8Live stream overlays.",
-        (v) => (v ? app.setLiveConnected(true) : (confirmDisconnect = true)),
+        (v) => {
+          if (!v) confirmDisconnect = true;
+          else if (app.hasTwitch) app.setLiveConnected(true);
+          else ontwitch(true);
+        },
       )}
       {#if confirmDisconnect}
         <div class="confirm" role="alert">
@@ -90,12 +95,12 @@
         </div>
       {/if}
     {/if}
-  </div>
-
-  <div class="flab gap">Twitch</div>
-  <div class="row">
-    <span class="txt name"><TwitchGlyph size={14} /><b>{app.data.twitchUsername}</b></span>
-    <button class="btn ghost sm" onclick={ontwitch}><Icon name="edit" />Edit</button>
+    {#if app.liveConnected}
+      <div class="row">
+        <span class="txt name"><TwitchGlyph size={14} /><b>{app.data.twitchUsername}</b></span>
+        <button class="btn ghost sm" onclick={() => ontwitch(false)}><Icon name="edit" />Edit</button>
+      </div>
+    {/if}
   </div>
 
   <div class="flab gap">Goals</div>
@@ -170,7 +175,7 @@
       <b>Erase everything and start over?</b>
       <span>
         This deletes all {app.games.length} game{app.games.length === 1 ? "" : "s"} in your list, their goals and your
-        completed history, and can't be undone. Export a backup first if you might want them back.
+        completed history{app.liveConnected ? ", disconnects 4-8Live" : ""}, and can't be undone. Export a backup first if you might want them back.
       </span>
       <div class="confirm-actions">
         <button class="btn ghost sm" disabled={exporting} onclick={exportBackup}><Icon name="download" />Export backup</button>

@@ -15,7 +15,7 @@
     | { kind: "change"; slot: number }
     | { kind: "manage" }
     | { kind: "settings" }
-    | { kind: "twitch"; fromSettings?: boolean }
+    | { kind: "twitch"; fromSettings?: boolean; connect?: boolean }
     | { kind: "import"; fromSettings?: boolean }
     | null;
 
@@ -43,9 +43,11 @@
     <div class="tile"><Icon name="basket" size={18} /></div>
     <div class="id">
       <div class="t">Backlog Basket</div>
-      <button class="who" title="Edit Twitch username" onclick={() => (sheet = { kind: "twitch" })}>
-        <TwitchGlyph size={12} />{app.data.twitchUsername}
-      </button>
+      {#if app.liveConnected}
+        <button class="who" title="Edit Twitch username" onclick={() => (sheet = { kind: "twitch" })}>
+          <TwitchGlyph size={12} />{app.data.twitchUsername}
+        </button>
+      {/if}
     </div>
     <button
       class="iconbtn gear"
@@ -101,11 +103,11 @@
 {:else if sheet?.kind === "manage"}
   <ManageList onclose={close} />
 {:else if sheet?.kind === "twitch"}
-  <EditTwitch onclose={close} />
+  <EditTwitch onclose={close} connect={sheet.connect} />
 {:else if sheet?.kind === "settings"}
   <SettingsSheet
     onclose={close}
-    ontwitch={() => (sheet = { kind: "twitch", fromSettings: true })}
+    ontwitch={(connect) => (sheet = { kind: "twitch", fromSettings: true, connect })}
     onimport={() => (sheet = { kind: "import", fromSettings: true })}
   />
 {:else if sheet?.kind === "import"}

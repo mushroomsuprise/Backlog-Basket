@@ -49,7 +49,7 @@
   });
 </script>
 
-<div class="label"><Icon name="target" />Step 3 of 4</div>
+<div class="label"><Icon name="target" />Step 3 of 3</div>
 <h2 style="margin-top:6px">Pick your three games</h2>
 <p class="sub">Choose {SLOT_COUNT} to focus on, no more than {MAX_PER_CATEGORY} from either category.</p>
 

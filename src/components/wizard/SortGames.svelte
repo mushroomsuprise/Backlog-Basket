@@ -112,7 +112,7 @@
 <svelte:window {onkeydown} />
 
 <div class="label">
-  <Icon name="swap" />Step 2 of 4
+  <Icon name="swap" />Step 2 of 3
   {#if current}<span class="right">{position} of {total}</span>{/if}
 </div>
 

@@ -6,12 +6,12 @@
   <div class="tile big"><Icon name="basket" size={40} /></div>
   <h1>Welcome to Backlog Basket</h1>
   <p class="sub">
-    Turn your pile of unplayed games into three focused goals, and share your progress with your Twitch chat.
+    Turn your pile of unplayed games into three focused goals, and track your progress as you play.
   </p>
   <div class="bullets">
     <div><b><Icon name="list" />List your backlog</b>Everything you want to play, in one list.</div>
     <div><b><Icon name="swap" />Sort it</b>Low or high commitment, one game at a time.</div>
-    <div><b><Icon name="target" />Pick three</b>Choose your focus and track goals as you play.</div>
+    <div><b><Icon name="target" />Pick three</b>Choose your focus and set goals for each game.</div>
   </div>
 </div>
 
